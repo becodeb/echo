@@ -20,6 +20,11 @@
   text-decoration: none;
 }
 .acta-print-link:hover { color: #0c0e16; }
+/* Con la letra agrandada la hoja puede pasar del ancho: se corre de costado. */
+.acta-print-zoom { overflow-x: auto; }
+@media print {
+  .acta-print-zoom { overflow: visible; }
+}
 .acta-print-btn {
   height: 40px;
   padding: 0 18px;

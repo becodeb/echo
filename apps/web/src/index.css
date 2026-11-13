@@ -178,3 +178,11 @@ body {
   content-visibility: auto;
   contain-intrinsic-size: auto 76px;
 }
+
+/* Letra más grande para leer el acta en pantalla (components/ReadingZoom.tsx).
+ * zoom reacomoda el texto al ancho, como el zoom del navegador; al imprimir
+ * no cuenta. */
+.lectura-zoom { zoom: var(--lectura, 1); }
+@media print {
+  .lectura-zoom { zoom: 1 !important; }
+}

@@ -8,6 +8,7 @@ import { InterviewSheet } from "../components/InterviewSheet";
 import { MarkdownView } from "../components/MarkdownView";
 import { parseActaNumber, useNextActaNumber } from "../components/ActaNumber";
 import { actaFormatVars, levelLines } from "../components/actaFormat";
+import { ReadingZoomControl, useReadingZoom, zoomStyle } from "../components/ReadingZoom";
 import { Spinner, formatDateTime, formatDuration } from "../components/ui";
 import "./acta-print.css";
 
@@ -44,6 +45,7 @@ export default function ActaPrint() {
   const [assigned, setAssigned] = useState<{ meetingId: string; number: number } | null>(null);
   const [printing, setPrinting] = useState(false);
   const [printError, setPrintError] = useState<string | null>(null);
+  const [zoom, setZoom] = useReadingZoom();
   const autoPrintedFor = useRef<string | null>(null);
   const number = minutes?.number ?? (assigned && assigned.meetingId === id ? assigned.number : null);
   // Sin número, quien imprime lo pone (Echo sugiere el siguiente): hay actas
@@ -112,7 +114,8 @@ export default function ActaPrint() {
         <Link to={`/meetings/${id}?tab=minutes`} className="acta-print-link">
           Volver a la reunión
         </Link>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          <ReadingZoomControl zoom={zoom} onChange={setZoom} />
           {minutes?.status !== "approved" && <span className="text-sm text-ink-500">Borrador</span>}
           {minutes?.version && number == null && (
             <label className="flex items-center gap-2 text-sm text-ink-700">
@@ -137,6 +140,7 @@ export default function ActaPrint() {
         </p>
       )}
 
+      <div className="acta-print-zoom lectura-zoom" style={zoomStyle(zoom)}>
       {interview ? (
         <InterviewSheet fields={interview} letterhead={letterhead} number={number} />
       ) : (
@@ -186,6 +190,7 @@ export default function ActaPrint() {
         </p>
       </article>
       )}
+      </div>
     </div>
   );
 }

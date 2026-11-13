@@ -73,9 +73,10 @@ FIELDS_SPEC = """Campos del formulario (todos texto plano):
   (ej. "la Directora Mariana Gibson y la docente Sonia Albertin").
 - "con": con quiénes, por la familia u otros (ej. "la Sra. Melina Larrubia, madre del alumno").
 - "desarrollo": el cuerpo del acta en prosa, en párrafos: qué se planteó, qué
-  dijo cada parte, acuerdos, compromisos con responsable y fecha, próxima
-  entrevista si se fijó. Cerrá con "Sin más asuntos que tratar, se da por
-  finalizada la entrevista, firmando al pie los presentes en conformidad."."""
+  dijo cada parte, acuerdos y compromisos con responsable y fecha. La próxima
+  entrevista va solo si se fijó; si no, no la menciones (nada de "no se
+  determinó una próxima reunión"). Cerrá con "Sin más asuntos que tratar, se
+  da por finalizada la entrevista, firmando al pie los presentes en conformidad."."""
 
 FIELDS_SPEC_REUNION = """Campos del acta de reunión (todos texto plano):
 - "alumno": apellido y nombre del estudiante del que se habla ("APELLIDO, Nombre" si se sabe).
@@ -89,6 +90,7 @@ FIELDS_SPEC_REUNION = """Campos del acta de reunión (todos texto plano):
   línea en blanco. Empezá con el propósito ("En el día de la fecha, se convoca
   a la familia de … para …") y seguí con lo que planteó cada parte, tema por
   tema ("En relación con …"), acuerdos y compromisos con responsable y fecha.
+  Una próxima reunión va solo si se fijó; si no, no la menciones.
   NO escribas el cierre ("Sin más temas que abordar…" ni "Previa lectura…"):
   lo agrega el formulario."""
 
@@ -125,6 +127,37 @@ def hide_student_names(text: str, students: list[tuple[str, str]]) -> str:
         for variant in sorted({v for v in variants if len(v) >= 3}, key=len, reverse=True):
             text = re.sub(rf"(?<!\w){re.escape(variant)}(?!\w)", short, text, flags=re.IGNORECASE)
     return text
+
+
+# "No se ha determinado una próxima reunión / horario": en el formulario es una
+# leyenda que no dice nada (pedido del jardín de Puertos, 12/11). La IA la
+# escribe aunque el prompt diga que no, así que también se saca del texto.
+_NEXT_MEETING_RE = re.compile(r"pr[oó]xim[oa]s?\s+(reuni[oó]n|entrevista|encuentro)", re.IGNORECASE)
+_NOT_SET_RE = re.compile(
+    r"\bno\s+(se\s+)?(ha\s+|han\s+|fue\s+|qued[oó]\s+)?"
+    r"(determin|fij|establec|acord|defin|paut|program|agend|coordin|estipul|mencion|especific|concret)"
+    r"|\bsin\s+(fecha|horario|definir|determinar|fijar|establecer)"
+    r"|\bno\s+(hay|hubo|qued[oó]|existe)\b",
+    re.IGNORECASE,
+)
+
+
+def drop_unset_next_meeting(text: str) -> str:
+    """Saca las oraciones que dicen que no se fijó una próxima reunión.
+
+    Solo se aplica a lo que escribe la IA: lo que corrige una persona queda
+    como lo dejó.
+    """
+    if not text or not _NEXT_MEETING_RE.search(text):
+        return text
+    lines = []
+    for line in text.split("\n"):
+        sentences = re.split(r"(?<=[.!?])\s+", line)
+        kept = [s for s in sentences if not (_NEXT_MEETING_RE.search(s) and _NOT_SET_RE.search(s))]
+        if line.strip() and not kept:
+            continue  # el renglón era solo la leyenda
+        lines.append(" ".join(kept))
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
 def is_interview_template(body_markdown: str | None) -> bool:

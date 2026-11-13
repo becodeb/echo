@@ -474,6 +474,7 @@ async def _generate_minutes(meeting_id: uuid.UUID, provider: LLMProvider, instru
             )
             if not (partial["desarrollo"] or partial["con"] or partial["reunen"]):
                 return ""
+            partial["desarrollo"] = acta_entrevista.drop_unset_next_meeting(partial["desarrollo"])
             if students:
                 partial["alumno"] = ", ".join(acta_entrevista.initials(m.name) for m in students)
                 cursos = [m.curso for m in students if m.curso]
@@ -516,6 +517,7 @@ Devolvé JSON:
             fecha,
             hora,
         )
+        fields["desarrollo"] = acta_entrevista.drop_unset_next_meeting(fields["desarrollo"])
         if reason_name and not fields["motivo"]:
             fields["motivo"] = reason_name
         # Si la IA nombró al alumno con su marcador, sabemos exactamente quién

@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import type { InterviewFields, LetterheadOut, MinutesOut } from "../api/types";
 import { InterviewSheet } from "./InterviewSheet";
+import { ReadingZoomControl, useReadingZoom, zoomStyle } from "./ReadingZoom";
 import { Button, Card, Input, Spinner } from "./ui";
 
 /**
@@ -22,6 +23,7 @@ export function InterviewReview({ meetingId, minutes, fields }: {
   const confirmed = minutes.status === "approved";
   const [editing, setEditing] = useState(!confirmed);
   const [form, setForm] = useState<InterviewFields>(fields);
+  const [zoom, setZoom] = useReadingZoom();
   const dirty = JSON.stringify(form) !== JSON.stringify(fields);
 
   const { data: letterhead } = useQuery({
@@ -74,7 +76,8 @@ export function InterviewReview({ meetingId, minutes, fields }: {
             {minutes.number != null ? `Acta N.º ${minutes.number} confirmada` : "Acta confirmada"}
             {minutes.approved_at ? ` el ${new Date(minutes.approved_at).toLocaleString("es")}` : ""}.
           </span>
-          <div className="ml-auto flex gap-2">
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <ReadingZoomControl zoom={zoom} onChange={setZoom} />
             <Button variant="ghost" onClick={() => setEditing(true)}>Corregir</Button>
             <Link to={`/meetings/${meetingId}/acta?print=1`} target="_blank" rel="noopener">
               <Button>Imprimir acta</Button>
@@ -83,7 +86,9 @@ export function InterviewReview({ meetingId, minutes, fields }: {
         </div>
         {letterhead && (
           <div className="overflow-x-auto rounded-2xl bg-ink-100 p-4">
-            <InterviewSheet fields={fields} letterhead={letterhead} number={minutes.number} />
+            <div className="lectura-zoom" style={zoomStyle(zoom)}>
+              <InterviewSheet fields={fields} letterhead={letterhead} number={minutes.number} />
+            </div>
           </div>
         )}
       </div>
@@ -92,13 +97,17 @@ export function InterviewReview({ meetingId, minutes, fields }: {
 
   return (
     <Card className="space-y-4">
-      <div>
-        <h3 className="text-base font-semibold text-ink-900">Revisá el acta y confirmala</h3>
-        <p className="text-sm text-ink-500">
-          Echo completó el formulario con lo que se dijo en la reunión. Corregí lo que haga falta; al confirmar
-          queda lista para imprimir.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <h3 className="text-base font-semibold text-ink-900">Revisá el acta y confirmala</h3>
+          <p className="text-sm text-ink-500">
+            Echo completó el formulario con lo que se dijo en la reunión. Corregí lo que haga falta; al confirmar
+            queda lista para imprimir.
+          </p>
+        </div>
+        <ReadingZoomControl zoom={zoom} onChange={setZoom} />
       </div>
+      <div className="lectura-zoom space-y-4" style={zoomStyle(zoom)}>
 
       <div className="grid gap-3 sm:grid-cols-[1fr_10rem]">
         <Input
@@ -203,6 +212,7 @@ export function InterviewReview({ meetingId, minutes, fields }: {
           className="w-full rounded-xl border border-ink-200 p-3 text-sm leading-relaxed text-ink-900 focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500/20"
         />
       </label>
+      </div>
 
       {error && (
         <p className="text-sm text-red-600">{error instanceof Error ? error.message : "No se pudo guardar"}</p>

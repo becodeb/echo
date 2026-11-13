@@ -357,3 +357,23 @@ def test_reunion_acta_generada_con_hora_y_editable(client, fake_ai):
     assert edited.status_code == 200, edited.text
     assert edited.json()["version"]["blocks"]["fields"]["hora"] == "11:30"
     assert "siendo las 11:30 hs" in edited.json()["version"]["body_markdown"]
+
+
+def test_drop_unset_next_meeting_saca_la_leyenda():
+    texto = (
+        "La familia manifiesta su preocupación. Se acuerda trabajar en casa.\n\n"
+        "No se ha determinado una próxima reunión ni horario.\n\n"
+        "Sin más asuntos que tratar, se da por finalizada la entrevista, firmando al pie los presentes en conformidad."
+    )
+    limpio = acta_entrevista.drop_unset_next_meeting(texto)
+    assert "próxima" not in limpio
+    assert "Se acuerda trabajar en casa." in limpio
+    assert limpio.endswith("en conformidad.")
+    assert "\n\n\n" not in limpio
+
+
+def test_drop_unset_next_meeting_deja_la_que_se_fijo():
+    texto = "Se acuerda una próxima entrevista para el 20 de noviembre. La docente enviará el informe."
+    assert acta_entrevista.drop_unset_next_meeting(texto) == texto
+    misma_linea = "La madre se compromete a leer con él. No se fijó fecha para la próxima reunión."
+    assert acta_entrevista.drop_unset_next_meeting(misma_linea) == "La madre se compromete a leer con él."
