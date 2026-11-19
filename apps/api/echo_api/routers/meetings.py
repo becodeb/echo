@@ -31,7 +31,7 @@ from ..models import (
     Speaker,
     TranscriptSegment,
 )
-from ..services import plans
+from ..services import plans, voice_learning
 from ..services.acta_entrevista import initials
 from ..services.access import meeting_filter
 from ..services.audit import audit
@@ -708,6 +708,8 @@ async def delete_meeting(
     if meeting.created_by != ctx.user.id:
         ctx.require_role("admin")
     meeting.deleted_at = datetime.now(UTC)
+    # Las voces sin nombre que quedaban guardadas por si alguien las nombraba.
+    await voice_learning.forget_pending(db, meeting.id)
     await audit(db, ctx.org_id, ctx.user.id, "meeting.delete", "meeting", str(meeting.id))
     await db.commit()
 

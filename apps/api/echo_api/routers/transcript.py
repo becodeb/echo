@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..db import get_db
 from ..deps import OrgContext, can_edit_meeting, get_meeting_or_404, get_org_context
 from ..models import OrganizationMember, SegmentRevision, Speaker, TranscriptSegment
+from ..services import voice_learning
 from ..services.audit import audit
 from ..services.privacy import fold
 from ..services.speaker_labels import put_name
@@ -215,6 +216,9 @@ async def rename_speaker(
     if suggested and suggested != str(speaker.user_id) and fold(speaker.display_name) != fold(suggested_name):
         # La voz decía X y le pusieron otro nombre: es un "no es X".
         _reject_voice(meeting, suggested)
+    # "Mi voz" aprende de quien se nombra a mano (y deshace lo que hubiera
+    # aprendido de esta persona para otro).
+    await voice_learning.on_named(db, meeting, speaker)
     await audit(db, ctx.org_id, ctx.user.id, "speaker.rename", "speaker", str(speaker.id))
     await db.commit()
     return {"id": str(speaker.id), "label": speaker.label, "display_name": speaker.display_name}
@@ -254,6 +258,7 @@ async def reject_suggestion(
     suggested = _suggested_by_voice(speaker)
     if suggested:
         _reject_voice(meeting, suggested)
+        await voice_learning.on_rejected(db, meeting, speaker, suggested)
     speaker.identity_suggestion = None
     await audit(db, ctx.org_id, ctx.user.id, "speaker.reject_suggestion", "speaker", str(speaker.id))
     await db.commit()
@@ -301,6 +306,7 @@ async def merge_speakers(
     if not source.display_name:
         # Lo escrito sobre "Persona 3" pasa a ser de la persona con la que se unió.
         await put_name(db, meeting.id, source.label, target.display_name or target.label)
+    await voice_learning.on_merged(db, source, target)
     await db.delete(source)
     await audit(db, ctx.org_id, ctx.user.id, "speaker.merge", "speaker", str(speaker_id))
     await db.commit()

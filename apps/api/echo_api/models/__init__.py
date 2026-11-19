@@ -35,7 +35,7 @@ from .core import (
 )
 from .groups import DEFAULT_GROUPS, InternalGroup, InternalGroupMember
 from .integrations import OrgGoogleDrive, ServerAISettings, UserGoogleDrive
-from .voice import UserVoiceSample, VoiceSession
+from .voice import UserVoiceSample, VoiceLearning, VoiceSession
 from .insights import ActionItem, Decision, MeetingSummary, MeetingTopic, Question, Risk
 from .meetings import (
     EMBEDDING_DIM,
@@ -77,7 +77,7 @@ __all__ = [
     "Family", "FamilyAssignment", "FamilyMember", "FamilySummary", "MeetingReason", "MeetingAttendance",
     "Professional", "FamilyProfessional", "MeetingProfessionalAttendance",
     "MeetingAttachment", "OrgGoogleDrive", "ServerAISettings", "UserGoogleDrive",
-    "InternalGroup", "InternalGroupMember", "DEFAULT_GROUPS", "MEETING_KINDS", "UserVoiceSample", "VoiceSession",
+    "InternalGroup", "InternalGroupMember", "DEFAULT_GROUPS", "MEETING_KINDS", "UserVoiceSample", "VoiceLearning", "VoiceSession",
     "RELATIONSHIPS", "SEVERITIES", "AUDIENCES",
     "PasswordReset", "RefreshToken", "ROLES", "ROLE_OWNER", "ROLE_ADMIN", "ROLE_MEMBER", "ROLE_VIEWER",
     "EMBEDDING_DIM", "Meeting", "MeetingParticipant", "Speaker", "SpeakerProfile",

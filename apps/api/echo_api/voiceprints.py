@@ -24,7 +24,7 @@ from sqlalchemy import select
 
 from .db import SessionLocal
 from .models import User, UserVoiceSample
-from .services import voiceprint
+from .services import voice_learning, voiceprint
 
 
 def _pcm(wav: bytes) -> bytes:
@@ -45,6 +45,8 @@ async def main(compare: bool, mean: bool = False) -> None:
             pcm = np.frombuffer(_pcm(sample.audio_wav), dtype=np.int16)
             vector = voiceprint.to_list(await asyncio.to_thread(voiceprint.embed, pcm))
             sample.sample_embedding = vector
+            # Lo aprendido con el otro modelo no sirve con este.
+            await voice_learning.forget_sample(db, sample)
             sample.embedding = vector
             sample.embedding_model = voiceprint.MODEL_NAME if vector is not None else None
             sample.learned_count = 0

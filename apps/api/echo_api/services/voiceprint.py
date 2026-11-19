@@ -153,9 +153,17 @@ def match_scores(people: list[np.ndarray], samples: list[np.ndarray]) -> np.ndar
     """
     if not people or not samples:
         return np.zeros((len(people), len(samples)), dtype=np.float32)
+    return (people_parts(people) @ speaker_part(np.array(samples, dtype=np.float64)).T).astype(np.float32)
+
+
+def people_parts(people: list[np.ndarray]) -> np.ndarray:
+    """La voz de cada persona de la reunión sin lo que tienen en común entre
+    ellas (la sala; si hay una sola, lo común del modelo). Es lo que
+    `match_scores` compara con las muestras, y lo que "Mi voz" aprende de las
+    reuniones (services/voice_learning.py)."""
     raw = speaker_part(np.array(people, dtype=np.float64), np.zeros(DIM))  # solo normaliza
     room = raw.mean(axis=0) if len(raw) >= 2 else None
-    return (speaker_part(raw, room) @ speaker_part(np.array(samples, dtype=np.float64)).T).astype(np.float32)
+    return speaker_part(raw, room)
 
 
 def clean_turns(turns: list[tuple[str | None, int, int]], min_ms: int = MIN_TURN_MS) -> list[tuple[str, int, int]]:
@@ -246,6 +254,8 @@ class Match:
     person: str  # la persona de la reunión ("speaker_1")
     candidate: int  # índice del candidato
     score: float
+    # Por cuánto le ganó a la segunda opción (services/voice_learning.py).
+    margin: float = 0.0
 
 
 def assign(scores: np.ndarray, margin: float = MARGIN, suggest: float = SUGGEST,
@@ -275,8 +285,9 @@ def assign(scores: np.ndarray, margin: float = MARGIN, suggest: float = SUGGEST,
             continue
         rival_candidate = max((float(x) for k, x in enumerate(scores[i]) if k != j), default=-1.0)
         rival_person = max((float(x) for k, x in enumerate(scores[:, j]) if k != i), default=-1.0)
-        if score - max(rival_candidate, rival_person) >= margin:
-            out.append(Match(people[i], j, round(score, 3)))
+        lead = score - max(rival_candidate, rival_person)
+        if lead >= margin:
+            out.append(Match(people[i], j, round(score, 3), round(lead, 3)))
     return out
 
 

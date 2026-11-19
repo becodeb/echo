@@ -98,7 +98,11 @@ export function MyVoiceSection() {
             label="Mejorar el reconocimiento con mis reuniones"
             hint={
               voice.learn_from_meetings ?? true
-                ? "Por ahora Echo no suma reuniones a tu huella: compara solo con tu grabación."
+                ? `Cuando en una reunión se confirma que hablabas vos, Echo suma cómo sonabas ahí para reconocerte mejor. Guarda solo números que describen tu voz, nunca el audio. ${
+                    (voice.learned_count ?? 0) > 0
+                      ? `Ya aprendió de ${voice.learned_count} reunión${voice.learned_count === 1 ? "" : "es"}; si lo apagás, se olvida.`
+                      : "Todavía no aprendió de ninguna."
+                  }`
                 : "Apagado: Echo usa solo tu grabación. Lo aprendido se olvidó."
             }
           />

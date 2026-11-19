@@ -39,6 +39,35 @@ class UserVoiceSample(PKMixin, TimestampMixin, Base):
     learn_from_meetings: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
 
 
+class VoiceLearning(PKMixin, TimestampMixin, Base):
+    """Lo que "Mi voz" aprendió de una reunión (services/voice_learning.py).
+
+    Un renglón por persona y reunión: la voz de esa persona en esa reunión
+    (un vector, nunca audio). El perfil (`UserVoiceSample.embedding`) se
+    rearma con la muestra y estos renglones, así que sacar uno deshace lo
+    aprendido de esa reunión. Se borran con la muestra, al apagar "Mejorar el
+    reconocimiento con mis reuniones" y al borrar la reunión de la base.
+    """
+
+    __tablename__ = "voice_learnings"
+    __table_args__ = (UniqueConstraint("sample_id", "meeting_id", name="uq_voice_learning_meeting"),)
+
+    sample_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("user_voice_samples.id", ondelete="CASCADE"), nullable=False
+    )
+    meeting_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("meetings.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # La persona de la reunión de la que salió (si se la corrige, se deshace).
+    speaker_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("speakers.id", ondelete="SET NULL")
+    )
+    vector: Mapped[list[float]] = mapped_column(Vector(256), nullable=False)
+    # Por qué se aprendió: manual (alguien la nombró) | voz (coincidencia muy alta).
+    source: Mapped[str] = mapped_column(String(20), nullable=False)
+    score: Mapped[float | None] = mapped_column(Float)
+
+
 class VoiceSession(PKMixin, TimestampMixin, Base):
     """Una charla de Hablar con Echo (se sacó el 5/10/2026; queda el historial).
 
