@@ -100,6 +100,7 @@ def _include_optional_routers() -> None:
         "admin_users",
         "admin_moves",
         "feedback",
+        "quality",
     ):
         try:
             module = import_module(f".routers.{name}", package="echo_api")

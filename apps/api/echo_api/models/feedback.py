@@ -1,8 +1,8 @@
 """Opinión de los usuarios: los popups de estrellitas y de sugerencias."""
 import uuid
 
-from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Index, Integer, String, Text
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .base import Base, PKMixin, TimestampMixin
@@ -45,3 +45,24 @@ class FeedbackResponse(PKMixin, TimestampMixin, Base):
     stars: Mapped[int | None] = mapped_column(Integer)
     text: Mapped[str | None] = mapped_column(Text)
     dismissed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+
+class MeetingRating(PKMixin, TimestampMixin, Base):
+    """El pulgar de "¿Salió bien esta reunión?": una respuesta por persona y reunión.
+
+    Es la única opinión directa que alimenta el medidor de calidad
+    (services/quality.py); el resto sale de lo que la gente corrige.
+    """
+
+    __tablename__ = "meeting_ratings"
+    __table_args__ = (UniqueConstraint("meeting_id", "user_id", name="uq_meeting_rating_user"),)
+
+    meeting_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("meetings.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    ok: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    # Qué salió mal, si dijo que no: claves de services/quality.RATING_REASONS.
+    reasons: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)

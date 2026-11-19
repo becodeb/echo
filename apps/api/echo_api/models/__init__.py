@@ -1,7 +1,7 @@
 from .agenda import SCHEDULE_STATUSES, ScheduledMeeting
 from .base import Base
 from .billing import ORG_PLANS, USER_PLANS, BillingPlan, PlanRequest, UsageEvent
-from .feedback import FEEDBACK_KINDS, FeedbackPrompt, FeedbackResponse
+from .feedback import FEEDBACK_KINDS, FeedbackPrompt, FeedbackResponse, MeetingRating
 from .families import (
     AUDIENCES,
     RELATIONSHIPS,

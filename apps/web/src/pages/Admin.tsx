@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { ServerDefaultCard } from "./admin/AdminAI";
 import { GlobalUsage, PlanRequests, PlansEditor, UserPlans } from "./admin/AdminBilling";
+import { AdminCalidad } from "./admin/AdminCalidad";
 import { AdminOpinion } from "./admin/AdminOpinion";
 import { AdminSedes } from "./admin/AdminSedes";
 import { AdminUsers } from "./admin/AdminUsers";
@@ -10,6 +11,7 @@ const TABS = [
   { id: "organizaciones", label: "Sedes" },
   { id: "usuarios", label: "Usuarios" },
   { id: "opinion", label: "Opinión" },
+  { id: "calidad", label: "Calidad" },
   { id: "planes", label: "Planes y topes" },
   { id: "pedidos", label: "Pedidos" },
   { id: "consumo", label: "Consumo" },
@@ -18,8 +20,8 @@ const TABS = [
 type Tab = (typeof TABS)[number]["id"];
 
 /**
- * Panel de superadmin: las sedes, todas las personas, lo que opinan, los planes y
- * la IA de la instalación.
+ * Panel de superadmin: las sedes, todas las personas, lo que opinan, el medidor
+ * de calidad, los planes y la IA de la instalación.
  *
  * Es transversal, así que las llamadas van con skipOrg: no hay organización
  * activa que aplique acá, y el superadmin no es miembro de las que administra.
@@ -76,6 +78,7 @@ export default function Admin() {
         )}
         {tab === "usuarios" && <AdminUsers initialOrg={usersOrg} />}
         {tab === "opinion" && <AdminOpinion />}
+        {tab === "calidad" && <AdminCalidad />}
         {tab === "planes" && (
           <div className="space-y-4">
             <p className="text-sm text-ink-500">

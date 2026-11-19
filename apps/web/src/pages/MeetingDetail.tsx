@@ -22,6 +22,7 @@ import { ActaFormatted } from "../components/actaFormat";
 import { Select } from "../components/Select";
 import { TaskAssignee } from "../components/TaskAssignee";
 import { MeetingStaff } from "../components/PeoplePicker";
+import { MeetingRating } from "../components/MeetingRating";
 import { ActaNumberCard, GenerateActaModal } from "../components/ActaNumber";
 import { LEVELS, LEVEL_LABEL, useMyAccess, type Level } from "../state/access";
 import { insightsQuery, meetingQuery, summaryQuery, transcriptQuery, type TranscriptPage } from "../lib/prefetch";
@@ -200,6 +201,7 @@ export default function MeetingDetail() {
       {activeTab === "tasks" && <TasksTab meetingId={meeting.id} />}
       {activeTab === "chat" && <ChatTab meetingId={meeting.id} onJump={(ms) => { params.set("t", String(ms)); setParams(params); setTab("transcript"); }} />}
       </div>
+      {meeting.status === "completed" && <MeetingRating meetingId={meeting.id} />}
     </div>
   );
 }
