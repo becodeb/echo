@@ -648,7 +648,7 @@ async def _prepass_once() -> None:
                 continue
             language = stt_language(meeting.language)
             if decision.provider == "elevenlabs":
-                engine = get_stt_provider("elevenlabs", get_settings().elevenlabs_api_key)
+                engine = get_stt_provider("elevenlabs", get_settings().elevenlabs_api_key, decision.model)
             else:
                 groq = _groq_key(await resolve_stt(db, meeting.organization_id))
                 if not groq:

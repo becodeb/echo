@@ -169,8 +169,8 @@ async def _encode_mp3(sources: list[Path], target: Path) -> None:
         raise RuntimeError((stderr or b"").decode(errors="ignore")[-300:] or "ffmpeg falló")
 
 
-async def _scribe(audio: Path, language: str | None, vocabulary: list[str]) -> SttResult:
-    provider = get_stt_provider("elevenlabs", get_settings().elevenlabs_api_key)
+async def _scribe(audio: Path, language: str | None, vocabulary: list[str], model: str = SCRIBE_MODEL) -> SttResult:
+    provider = get_stt_provider("elevenlabs", get_settings().elevenlabs_api_key, model)
     return await provider.transcribe_file(audio.read_bytes(), audio.name, language, vocabulary)
 
 
@@ -323,7 +323,7 @@ async def diarize_meeting(meeting_id: uuid.UUID) -> bool:
         individual = decision.covered_by == "individual"
         if decision.provider == "elevenlabs" and (decision.credits or individual):
             hold = await plans.record_usage(
-                db, kind="stt_final", provider="elevenlabs", model=SCRIBE_MODEL, unit="audio_seconds",
+                db, kind="stt_final", provider="elevenlabs", model=decision.model, unit="audio_seconds",
                 # Las horas del plan Individual se reservan enteras (cuentan
                 # en el mes desde ya); los créditos, por cantidad.
                 quantity=total_ms / 1000 if individual else 0, cost_usd=0,
@@ -588,13 +588,14 @@ async def _people_pass(
         "total_ms": total_ms,
         "attempts": 1,
         "hold_id": str(hold_id) if hold_id else None,
+        "model": decision.model,
     }
     # Por tramos de 5 minutos (services/final_chunks.py): casi todos ya se
     # transcribieron mientras se grababa, así que al finalizar falta poco.
     result = None
     prints: dict[str, np.ndarray] | None = None
     try:
-        engine = get_stt_provider("elevenlabs", get_settings().elevenlabs_api_key)
+        engine = get_stt_provider("elevenlabs", get_settings().elevenlabs_api_key, decision.model)
         chunks, mode = await final_chunks.all_chunks(
             meeting_id, path, total_ms, "elevenlabs", engine, language, vocabulary
         )
@@ -611,7 +612,7 @@ async def _people_pass(
         people = {word.speaker for word in stitched if word.speaker}
         log.info("personas de %s: %d (%s)", meeting_id, len(people), mode)
         await _update_meta(meeting_id, people_stitch={
-            "mode": mode, "people": len(people), "chunks": len(chunks),
+            "mode": mode, "people": len(people), "chunks": len(chunks), "model": decision.model,
             "similar": [[a, b, round(score, 2)] for a, b, score in similar],
         })
         if mode == "voice" and voice_prints:
@@ -630,7 +631,7 @@ async def _people_pass(
             await _release_hold(hold_id)
             return None
         try:
-            result = await _scribe(audio, language, vocabulary)
+            result = await _scribe(audio, language, vocabulary, decision.model)
         except Exception as exc:  # noqa: BLE001 - respaldo: Groq ahora, personas después
             log.warning("ElevenLabs falló en %s, queda pendiente: %s", meeting_id, exc)
             await _update_meta(meeting_id, people_status="pending", people_retry=retry)
@@ -676,7 +677,8 @@ async def _charge(
     """
     seconds = (retry["total_ms"] + int(retry.get("offset_ms") or 0)) / 1000
     # El diccionario (keyterms) se cobra solo si se mandó alguno.
-    cost = plans.stt_cost("elevenlabs", SCRIBE_MODEL, seconds, keyterms=retry.get("keyterms", True), entities=True)
+    model = retry.get("model") or SCRIBE_MODEL
+    cost = plans.stt_cost("elevenlabs", model, seconds, keyterms=retry.get("keyterms", True), entities=True)
     async with SessionLocal() as db:
         hold = await db.get(UsageEvent, uuid.UUID(retry["hold_id"])) if retry.get("hold_id") else None
         if hold is not None:
@@ -685,7 +687,7 @@ async def _charge(
             hold.meta = {"covered_by": retry.get("covered_by")}
         else:
             await plans.record_usage(
-                db, kind="stt_final", provider="elevenlabs", model=SCRIBE_MODEL, unit="audio_seconds",
+                db, kind="stt_final", provider="elevenlabs", model=model, unit="audio_seconds",
                 quantity=seconds, cost_usd=cost,
                 organization_id=organization_id, user_id=created_by, meeting_id=meeting_id,
                 credits=retry.get("credits") or 0, meta={"covered_by": retry.get("covered_by")},
@@ -751,7 +753,7 @@ async def retry_pending_people() -> int:
             continue
         language = stt_language(language)
         try:
-            result = await _scribe(audio, language, vocabulary)
+            result = await _scribe(audio, language, vocabulary, retry.get("model") or SCRIBE_MODEL)
         except Exception as exc:  # noqa: BLE001 - se vuelve a intentar en la próxima vuelta
             attempts = int(retry.get("attempts") or 1) + 1
             log.warning("reintento de personas %s/%s falló en %s: %s", attempts, MAX_PEOPLE_ATTEMPTS, meeting_id, exc)

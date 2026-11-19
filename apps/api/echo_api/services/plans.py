@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..config import get_settings
 from ..models import BillingPlan, Meeting, Organization, UsageEvent, User
 from ..models.billing import PLAN_BASE
+from .stt.base import SCRIBE_MODEL, SCRIBE_TRIAL_MODEL
 
 ARGENTINA = timezone(timedelta(hours=-3))
 
@@ -46,6 +47,8 @@ PRICE_PER_HOUR = {
     ("groq", "whisper-large-v3-turbo"): 0.04,
     ("groq", "whisper-large-v3"): 0.111,
     ("elevenlabs", "scribe_v2"): 0.22,
+    # elevenlabs.io/pricing/api (19/11/2026): Scribe v3 por lotes, $0,20 la hora.
+    ("elevenlabs", "scribe_v3"): 0.20,
     ("openai", "gpt-4o-transcribe"): 0.36,
     ("openai", "gpt-4o-transcribe-diarize"): 0.36,
     ("openai", "gpt-4o-mini-transcribe"): 0.18,
@@ -385,6 +388,8 @@ class FinalPass:
     covered_by: str | None = None
     # Por qué no hay personas, para mostrarlo: minors | not_requested | no_credits | no_provider
     reason: str | None = None
+    # Modelo de Scribe (solo con elevenlabs).
+    model: str = SCRIBE_MODEL
 
 
 def minors_present(meeting: Meeting) -> bool:
@@ -407,7 +412,9 @@ async def final_pass_for(db: AsyncSession, meeting: Meeting, duration_seconds: f
         return FinalPass("groq", reason="no_provider")
     access = await people_access(db, org, user)
     if access.mode == "always":
-        return FinalPass("elevenlabs", covered_by=access.source)
+        # Las reuniones de las cuentas de Becode prueban el Scribe nuevo.
+        model = SCRIBE_TRIAL_MODEL if user.is_superadmin else SCRIBE_MODEL
+        return FinalPass("elevenlabs", covered_by=access.source, model=model)
     if not people_requested(meeting):
         return FinalPass("groq", reason="not_requested")
     if access.mode == "none":

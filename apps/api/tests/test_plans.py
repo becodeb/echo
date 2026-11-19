@@ -89,9 +89,23 @@ def test_final_pass_follows_the_plan(client, monkeypatch):
     minors = _run(_final_pass(_meeting(client, user, people=True, minors=True), 600))
     assert (minors.provider, minors.reason) == ("groq", "minors")
 
-    # Institución: siempre con personas, sin créditos.
+    # Institución: siempre con personas, sin créditos, con el Scribe de siempre.
     school = _run(_final_pass(_meeting(client, user), 600))
-    assert (school.provider, school.credits, school.covered_by) == ("elevenlabs", 0, "organization")
+    assert (school.provider, school.credits, school.covered_by, school.model) == (
+        "elevenlabs", 0, "organization", "scribe_v2"
+    )
+
+
+def test_becode_accounts_try_the_new_scribe(client, monkeypatch):
+    """Scribe v3 se prueba primero con las reuniones de las cuentas de Becode."""
+    monkeypatch.setattr(get_settings(), "elevenlabs_api_key", "xi-test")
+    user = EchoTestUser(client, org_name=f"Colegio {uuid.uuid4().hex[:4]}")
+    _sql("UPDATE users SET is_superadmin = true WHERE id = :id", id=user.user_id)
+    result = _run(_final_pass(_meeting(client, user), 600))
+    assert (result.provider, result.covered_by, result.model) == ("elevenlabs", "organization", "scribe_v3")
+    # Con menores tampoco: nunca va a ElevenLabs.
+    minors = _run(_final_pass(_meeting(client, user, people=True, minors=True), 600))
+    assert (minors.provider, minors.reason) == ("groq", "minors")
 
 
 def test_without_elevenlabs_key_there_is_no_people_pass(client, monkeypatch):
@@ -338,7 +352,7 @@ def test_imports_count_and_respect_the_audio_hours(client):
 def test_every_model_echo_uses_has_a_price():
     """Un modelo sin precio sale "sin precio" en el Panel de Becode: no puede pasar."""
     from echo_api.services.ai_settings import _default_model
-    from echo_api.services.stt.base import GROQ_MODEL, SCRIBE_MODEL
+    from echo_api.services.stt.base import GROQ_MODEL, SCRIBE_MODEL, SCRIBE_TRIAL_MODEL
 
     for provider in ("openai", "groq"):
         assert plans.llm_cost(_default_model(provider), 1000, 1000) is not None, provider
@@ -346,6 +360,7 @@ def test_every_model_echo_uses_has_a_price():
     assert plans.stt_cost("groq", GROQ_MODEL, 3600) == 0.04
     assert plans.stt_cost("elevenlabs", SCRIBE_MODEL, 3600) == 0.22
     assert plans.stt_cost("elevenlabs", SCRIBE_MODEL, 3600, keyterms=True, entities=True) == 0.34
+    assert plans.stt_cost("elevenlabs", SCRIBE_TRIAL_MODEL, 3600) == 0.20
 
 
 def test_free_accounts_get_the_free_plan_and_paid_ones_the_rest(client, monkeypatch):
