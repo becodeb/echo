@@ -19,9 +19,10 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base, PKMixin, SoftDeleteMixin, TimestampMixin
 
-# Dimensión canónica de embeddings. Providers con dimensión menor se
+# Dimensión canónica de embeddings: la del modelo local (multilingual-e5-small,
+# services/embeddings.py). Providers con dimensión menor se
 # normalizan con zero-padding (preserva la similitud coseno).
-EMBEDDING_DIM = 1536
+EMBEDDING_DIM = 384
 
 MEETING_STATUS = ("draft", "live", "paused", "processing", "completed", "failed")
 MEETING_KINDS = ("familia", "interna")
@@ -190,7 +191,7 @@ class TranscriptSegment(PKMixin, TimestampMixin, Base):
     is_final: Mapped[bool] = mapped_column(Boolean, default=True)
     edited: Mapped[bool] = mapped_column(Boolean, default=False)
     # tsv y embedding no se cargan al leer frases (deferred): solo se usan
-    # dentro de SQL (búsqueda y RAG), y decodificar 1536 floats por frase
+    # dentro de SQL (búsqueda y RAG), y decodificar cientos de floats por frase
     # hacía tardar segundos el transcript de una reunión larga.
     tsv: Mapped[str | None] = mapped_column(TSVECTOR, deferred=True)  # full-text search
     # ⚠️ TRAMPA DE AUTOGENERATE — LEER ANTES DE TOCAR MIGRACIONES ⚠️

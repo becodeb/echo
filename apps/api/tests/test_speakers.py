@@ -118,7 +118,7 @@ def test_ai_names_the_rest_or_leaves_a_suggestion(client):
 def test_without_transcription_keys_nothing_changes(client, monkeypatch):
     from echo_api.config import get_settings
 
-    for field in ("openai_api_key", "groq_api_key", "elevenlabs_api_key", "deepgram_api_key"):
+    for field in ("groq_api_key", "elevenlabs_api_key", "deepgram_api_key"):
         monkeypatch.setattr(get_settings(), field, "")
     user = EchoTestUser(client, org_name="Colegio sin keys")
     meeting = client.post("/api/meetings", json={"title": "x", "level": "primaria"}, headers=user.headers).json()
@@ -172,14 +172,6 @@ def test_noise_transcripts_are_dropped():
         assert not is_noise_transcript(text, "es"), text
     # En una reunión en japonés el japonés es habla.
     assert not is_noise_transcript("はい。", "ja")
-
-
-def test_gpt6_is_treated_like_gpt5():
-    from echo_api.services.llm.base import is_reasoning_model
-
-    assert is_reasoning_model("gpt-6-luna")
-    assert is_reasoning_model("gpt-5.6-luna")
-    assert not is_reasoning_model("gpt-4o-mini")
 
 
 def test_second_recorder_takes_over_and_the_first_is_closed(client):

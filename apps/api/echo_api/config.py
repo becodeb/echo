@@ -78,7 +78,8 @@ class Settings(BaseSettings):
 
     # Proveedor LLM por defecto cuando la organización no configuró ninguno.
     # Vacío = autodetectar por orden de keys presentes. Explicitarlo evita que
-    # cargar una key para STT (ej. OpenAI) cambie de golpe el modelo del chat.
+    # cargar una key para otra cosa (ej. Groq para transcribir) cambie de golpe
+    # el modelo del chat. En producción: anthropic.
     default_llm_provider: str = ""
     # Modelo del default del servidor. Vacío = el que Echo trae por proveedor.
     # Existe para poder apuntar a un modelo gratuito (por ejemplo uno ":free"
@@ -87,7 +88,6 @@ class Settings(BaseSettings):
     default_llm_model: str = ""
 
     # Defaults globales de providers (cada organización puede configurar el suyo)
-    openai_api_key: str = ""
     anthropic_api_key: str = ""
     groq_api_key: str = ""
     # ElevenLabs Scribe: pasada final con quién habló (services/stt/elevenlabs.py).
@@ -96,10 +96,14 @@ class Settings(BaseSettings):
     openrouter_api_key: str = ""
     orcarouter_api_key: str = ""
     gmi_api_key: str = ""
-    # Vercel AI Gateway (OpenAI-compatible, cientos de modelos con una key).
+    # Vercel AI Gateway (formato chat/completions, cientos de modelos con una key).
     ai_gateway_api_key: str = ""
     deepseek_api_key: str = ""
     ollama_base_url: str = ""
+    # Búsqueda por significado con un modelo en el propio servidor
+    # (services/embeddings.py). Apagada de fábrica: cargado ocupa ~300 MB de RAM.
+    # Sin esto se busca por palabras, que anda siempre.
+    local_embeddings: bool = False
 
     # Mails del servidor (services/mailer.py): hoy solo el aviso a Becode de un
     # pedido de plan. Sin SMTP_HOST no se manda nada (queda en el panel).

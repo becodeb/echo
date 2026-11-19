@@ -87,24 +87,24 @@ class TestProviderGMI:
         assert provider.base_url == "https://proxy.local/v1"
 
     def test_otros_providers_conservan_max_tokens(self):
-        assert get_llm_provider("openai", "k", "gpt-4o-mini").omit_max_tokens is False
+        assert get_llm_provider("groq", "k", "qwen/qwen3.8-27b").omit_max_tokens is False
 
 
 class TestCadenaEntreProveedores:
     def test_eslabon_de_otro_proveedor_usa_su_key_del_entorno(self, monkeypatch):
         from echo_api.config import get_settings
 
-        monkeypatch.setattr(get_settings(), "openai_api_key", "sk-openai")
-        chain = get_llm_provider("deepseek", "sk-ds", "deepseek-v4-pro,openai:gpt-5.5")
+        monkeypatch.setattr(get_settings(), "anthropic_api_key", "sk-ant")
+        chain = get_llm_provider("deepseek", "sk-ds", "deepseek-v4-pro,anthropic:claude-haiku-5-5")
         first, second = chain.providers
         assert (first.name, first.model, first.api_key) == ("deepseek", "deepseek-v4-pro", "sk-ds")
-        assert (second.name, second.model, second.api_key) == ("openai", "gpt-5.5", "sk-openai")
+        assert (second.name, second.model, second.api_key) == ("anthropic", "claude-haiku-5-5", "sk-ant")
 
     def test_eslabon_sin_key_se_saltea(self, monkeypatch):
         from echo_api.config import get_settings
 
         monkeypatch.setattr(get_settings(), "anthropic_api_key", "")
-        provider = get_llm_provider("deepseek", "k", "deepseek-v4-pro,anthropic:claude-sonnet-5")
+        provider = get_llm_provider("deepseek", "k", "deepseek-v4-pro,anthropic:claude-sonnet-5-5")
         assert (provider.name, provider.model) == ("deepseek", "deepseek-v4-pro")
 
     def test_dos_puntos_de_ollama_no_cambian_de_proveedor(self):
@@ -115,7 +115,7 @@ class TestCadenaEntreProveedores:
         ]
 
 
-class TestModelosRazonadores:
+class TestFormatoChatCompletions:
     def _payload(self, monkeypatch, model: str) -> dict:
         import asyncio
 
@@ -128,15 +128,9 @@ class TestModelosRazonadores:
             return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
 
         monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
-        provider = get_llm_provider("openai", "k", model)
+        provider = get_llm_provider("groq", "k", model)
         asyncio.run(provider.chat("sys", [{"role": "user", "content": "hola"}], 0.2, 1000))
         return sent
-
-    def test_gpt5_manda_max_completion_tokens_y_sin_temperatura(self, monkeypatch):
-        payload = self._payload(monkeypatch, "gpt-5.5")
-        assert "temperature" not in payload and "max_tokens" not in payload
-        assert payload["max_completion_tokens"] > 1000
-        assert payload["reasoning_effort"] == "low"
 
     def test_deepseek_va_sin_razonamiento(self, monkeypatch):
         import asyncio
@@ -155,32 +149,8 @@ class TestModelosRazonadores:
         assert sent["thinking"] == {"type": "disabled"}
         assert sent["max_tokens"] == 400
 
-    def test_el_acta_va_sin_razonar_y_si_el_modelo_no_acepta_repite_con_low(self, monkeypatch):
-        import asyncio
-
-        import httpx
-
-        from echo_api.services.llm.base import reasoning
-
-        sent: list[str] = []
-
-        async def fake_post(self, url, json=None, headers=None):
-            sent.append(json["reasoning_effort"])
-            if json["reasoning_effort"] == "none":
-                return httpx.Response(400, text='{"error": {"param": "reasoning_effort"}}')
-            return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
-
-        monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
-        provider = get_llm_provider("openai", "k", "gpt-6-luna")
-        with reasoning("none"):
-            assert asyncio.run(provider.chat("sys", [{"role": "user", "content": "hola"}], 0.2, 1000)) == "ok"
-        assert sent == ["none", "low"]
-        # Fuera del bloque, lo de siempre.
-        asyncio.run(provider.chat("sys", [{"role": "user", "content": "hola"}], 0.2, 1000))
-        assert sent[-1] == "low"
-
-    def test_modelo_clasico_conserva_temperatura(self, monkeypatch):
-        payload = self._payload(monkeypatch, "gpt-4.1")
+    def test_manda_temperatura_y_techo_de_salida(self, monkeypatch):
+        payload = self._payload(monkeypatch, "qwen/qwen3.8-27b")
         assert payload["temperature"] == 0.2 and payload["max_tokens"] == 1000
         assert "reasoning_effort" not in payload
 

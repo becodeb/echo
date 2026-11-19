@@ -357,9 +357,17 @@ def test_every_model_echo_uses_has_a_price():
     from echo_api.services.ai_settings import _default_model
     from echo_api.services.stt.base import GROQ_MODEL, SCRIBE_MODEL
 
-    for provider in ("openai", "groq"):
-        assert plans.llm_cost(_default_model(provider), 1000, 1000) is not None, provider
-    assert plans.embedding_cost("text-embedding-3-small", 1000) is not None
+    from echo_api.services.embeddings import LOCAL_MODEL
+
+    # Claude, con su reserva: cada modelo de la cadena.
+    for model in _default_model("anthropic").split(","):
+        assert plans.llm_cost(model, 1000, 1000) is not None, model
+    assert plans.llm_cost("claude-haiku-5-5", 100_000, 100_000) == 0.06
+    # Haiku cobra otro precio cuando el prompt pasa de 100.000 tokens.
+    assert plans.llm_cost("claude-sonnet-5-5", 100_000, 100_000) == 1.2
+    assert plans.llm_cost("claude-haiku-5-5", 200_000, 1000) == 0.1025
+    # El índice de búsqueda se arma en el servidor: tiene precio, y es cero.
+    assert plans.embedding_cost(LOCAL_MODEL, 1000) == 0.0
     assert plans.stt_cost("groq", GROQ_MODEL, 3600) == 0.04
     assert SCRIBE_MODEL == "scribe_v3"
     assert plans.stt_cost("elevenlabs", SCRIBE_MODEL, 3600) == 0.20

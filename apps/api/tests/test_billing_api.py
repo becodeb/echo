@@ -115,7 +115,7 @@ def test_usage_per_person_and_per_school(client):
     owner = EchoTestUser(client, name="Directora", org_name=f"Colegio {uuid.uuid4().hex[:4]}")
     _usage(owner)
     _usage(owner, kind="stt_live", provider="groq", model="whisper-large-v3-turbo", quantity=1800, cost=0.02, credits=0)
-    _usage(owner, kind="llm", provider="openai", model="gpt-6-luna", unit="tokens", quantity=12000, cost=0, credits=0)
+    _usage(owner, kind="llm", provider="anthropic", model="claude-haiku-5-5", unit="tokens", quantity=12000, cost=0, credits=0)
 
     mine = client.get("/api/billing/usage", headers=owner.headers).json()
     [me] = mine["people"]
@@ -170,11 +170,11 @@ def test_ai_tokens_are_counted_for_whoever_asked(client):
     user = EchoTestUser(client, org_name=f"Colegio {uuid.uuid4().hex[:4]}")
 
     class Counting(LLMProvider):
-        name = "openai"
-        model = "gpt-4o-mini"
+        name = "anthropic"
+        model = "claude-haiku-5-5"
 
         async def chat(self, system, messages, temperature=0.2, max_tokens=4096):
-            note_usage("openai", "gpt-4o-mini", 1000, 500)
+            note_usage("anthropic", "claude-haiku-5-5", 1000, 500)
             return "ok"
 
     async def run():
@@ -185,8 +185,8 @@ def test_ai_tokens_are_counted_for_whoever_asked(client):
     assert asyncio.run(run()) == "ok"
     [me] = client.get("/api/billing/usage", headers=user.headers).json()["people"]
     [line] = me["lines"]
-    assert (line["kind"], line["model"], line["quantity"]) == ("llm", "gpt-4o-mini", 1500)
-    assert line["cost_usd"] == round((1000 * 0.15 + 500 * 0.60) / 1_000_000, 6)
+    assert (line["kind"], line["model"], line["quantity"]) == ("llm", "claude-haiku-5-5", 1500)
+    assert line["cost_usd"] == round((1000 * 0.10 + 500 * 0.50) / 1_000_000, 6)
 
 
 def test_voice_invitation_is_shown_once(client):
@@ -256,7 +256,7 @@ def test_the_chat_index_is_recorded_as_usage(client):
     _sql("INSERT INTO transcript_segments (id, meeting_id, organization_id, seq, start_ms, end_ms, text, is_final,"
          " edited, created_at, updated_at) VALUES (:id, :m, :o, 1, 0, 1000, :t, true, false, now(), now())",
          id=str(uuid.uuid4()), m=meeting_id, o=user.org_id, t="x" * 400)
-    config = EmbeddingsConfig(provider="fake", model="text-embedding-3-small", api_key="x")
+    config = EmbeddingsConfig(provider="fake", model="multilingual-e5-small", api_key="x")
     assert asyncio.run(embed_meeting_segments(uuid.UUID(meeting_id), config)) == 1
 
     async def usage():
@@ -278,7 +278,7 @@ def test_usage_month_is_validated_and_the_org_panel_shows_only_members(client):
     visitor = EchoTestUser(client, org_name="Becode")
     for who, cost in ((admin.user_id, 0.5), (visitor.user_id, 9.0)):
         _sql("INSERT INTO usage_events (id, kind, provider, unit, quantity, cost_usd, credits, user_id, organization_id,"
-             " created_at) VALUES (gen_random_uuid(), 'llm', 'openai', 'tokens', 100, :c, 0, :u, :o, now())",
+             " created_at) VALUES (gen_random_uuid(), 'llm', 'anthropic', 'tokens', 100, :c, 0, :u, :o, now())",
              c=cost, u=who, o=admin.org_id)
     panel = client.get("/api/billing/usage?scope=org", headers=admin.headers).json()
     assert [p["user_id"] for p in panel["people"]] == [admin.user_id]

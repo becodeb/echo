@@ -480,8 +480,8 @@ async def meeting_ws(websocket: WebSocket, meeting_id: uuid.UUID):
                             )
                         )
                         continue
-                    # Sin respaldo en otro proveedor (OpenAI no recibe audio): si Groq
-                    # no responde, se reintenta y el tramo sale en la pasada final.
+                    # Sin respaldo en otro proveedor: si Groq no responde,
+                    # se reintenta y el tramo sale en la pasada final.
                     stt_provider = get_stt_provider(config.provider, config.api_key, config.model)
                 audio_buffer.extend(message["bytes"])
                 cut = find_cut(bytes(audio_buffer), sample_rate, channels)

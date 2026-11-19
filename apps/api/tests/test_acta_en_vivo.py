@@ -45,7 +45,7 @@ def test_la_ia_va_pasando_el_texto_mientras_escribe(monkeypatch):
 
     _with_transport(monkeypatch, handler)
     seen: list[str] = []
-    provider = get_llm_provider("openai", "k", "gpt-6-luna")
+    provider = get_llm_provider("groq", "k", "qwen/qwen3.8-27b")
     with streaming(seen.append):
         answer = asyncio.run(provider.chat("sys", [{"role": "user", "content": "x"}], 0.2, 100))
     assert answer == '{"markdown": "Hola que tal"}'
@@ -63,7 +63,7 @@ def test_si_no_acepta_streaming_pide_de_la_forma_de_siempre(monkeypatch):
         return httpx.Response(200, json={"choices": [{"message": {"content": "listo"}}]})
 
     _with_transport(monkeypatch, handler)
-    provider = get_llm_provider("openai", "k", "gpt-6-luna")
+    provider = get_llm_provider("groq", "k", "qwen/qwen3.8-27b")
     with streaming(lambda text: None):
         assert asyncio.run(provider.chat("sys", [{"role": "user", "content": "x"}], 0.2, 100)) == "listo"
     assert calls == [True, False]

@@ -34,12 +34,12 @@ ARGENTINA = timezone(timedelta(hours=-3))
 
 # Precios de los proveedores, en dólares. Son costos nuestros, no topes:
 # sirven para el panel de consumo. Verificados el 1/10/2026 en:
-# - Groq: console.groq.com/docs/model/whisper-large-v3-turbo ($0,04/h) y
-#   console.groq.com/docs/model/openai/gpt-oss-120b ($0,15 / $0,60 por Mtok).
+# - Groq: console.groq.com/docs/model/whisper-large-v3-turbo ($0,04/h).
 # - ElevenLabs: elevenlabs.io/pricing/api (Scribe v2 $0,22/h; keyterms
 #   +$0,05/h; entidades +$0,07/h; Agents $0,08/min sin el LLM).
-# - OpenAI: developers.openai.com/api/docs/pricing (gpt-6-luna contexto corto
-#   $0,10 / $0,50; text-embedding-3-small $0,02).
+# - Anthropic (19/11/2026): Claude Haiku 5.5 $0,10 / $0,50 por Mtok con hasta
+#   100.000 tokens de prompt ($0,50 / $2,50 por encima); Claude Sonnet 5.5
+#   $2 / $10. El índice de búsqueda se arma en el servidor: no cuesta.
 # - Google: ai.google.dev/gemini-api/docs/pricing (gemini-3.5-flash-lite
 #   $0,30 / $2,50), el LLM del agente de voz que ElevenLabs cobra aparte.
 # test_plans.py falla si un modelo que Echo usa no tiene precio.
@@ -49,10 +49,6 @@ PRICE_PER_HOUR = {
     ("elevenlabs", "scribe_v2"): 0.22,
     # elevenlabs.io/pricing/api (19/11/2026): Scribe v3 por lotes, $0,20 la hora.
     ("elevenlabs", "scribe_v3"): 0.20,
-    ("openai", "gpt-4o-transcribe"): 0.36,
-    ("openai", "gpt-4o-transcribe-diarize"): 0.36,
-    ("openai", "gpt-4o-mini-transcribe"): 0.18,
-    ("openai", "whisper-1"): 0.36,
 }
 # Extras de Scribe por hora: diccionario (keyterms) y detección de entidades.
 SCRIBE_KEYTERMS_PER_HOUR = 0.05
@@ -65,19 +61,22 @@ GROQ_MIN_BILLED_SECONDS = 10
 # confirmados; un modelo que no está acá se anota con sus tokens y sin costo
 # ("precio desconocido" en el panel) en vez de inventar un número.
 LLM_PRICE_PER_MTOK = {
-    # Contexto corto (lo que usan el acta y el chat); el largo cuesta el doble.
-    "gpt-6-luna": (0.10, 0.50),
-    "openai/gpt-oss-120b": (0.15, 0.60),
+    "claude-haiku-5-5": (0.10, 0.50),
+    "claude-sonnet-5-5": (2.00, 10.00),
     "gemini-3.5-flash-lite": (0.30, 2.50),
-    "gpt-4o-mini": (0.15, 0.60),
-    "gpt-4o": (2.50, 10.00),
+}
+# Modelos que cobran otro precio cuando el prompt pasa de cierto tamaño:
+# {modelo: (tokens de prompt, (entrada, salida))}. Una reunión de una hora
+# anda por los 25.000 tokens; hacen falta más de cuatro horas para pasarse.
+LLM_LONG_PROMPT_PRICE = {
+    "claude-haiku-5-5": (100_000, (0.50, 2.50)),
 }
 
 
 # Embeddings (índice del chat), US$ por millón de tokens.
 EMBEDDING_PRICE_PER_MTOK = {
-    "text-embedding-3-small": 0.02,
-    "text-embedding-3-large": 0.13,
+    # Modelo local, en la CPU del servidor (services/embeddings.py).
+    "multilingual-e5-small": 0.0,
 }
 
 
@@ -90,6 +89,9 @@ def llm_cost(model: str | None, tokens_in: int, tokens_out: int) -> float | None
     price = LLM_PRICE_PER_MTOK.get(model or "")
     if price is None:
         return None
+    long_prompt = LLM_LONG_PROMPT_PRICE.get(model or "")
+    if long_prompt and tokens_in > long_prompt[0]:
+        price = long_prompt[1]
     return round((tokens_in * price[0] + tokens_out * price[1]) / 1_000_000, 6)
 
 

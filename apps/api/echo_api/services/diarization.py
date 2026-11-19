@@ -14,8 +14,8 @@ resultado reemplaza al texto en vivo. Una sola fuente por reunión
 - **Sin personas** (Base sin pedirlo, sin créditos, o con menores de 18):
   Groq whisper-large-v3-turbo sobre el audio entero, en partes de 10 min.
 
-Antes se mezclaban dos transcripciones (texto de gpt-4o-transcribe con las
-voces de gpt-4o-transcribe-diarize) y una "red de seguridad" agregaba frases
+Antes se mezclaban dos transcripciones (el texto de un modelo con las voces
+de otro) y una "red de seguridad" agregaba frases
 que solo había oído la separación: dejaba duplicados y turnos "Hablante"
 sin persona (reunión eb3ce903). Eso ya no existe.
 
@@ -24,8 +24,7 @@ reunión queda con "personas pendientes" y `retry_pending_people` vuelve a
 intentar más tarde con una copia comprimida del audio. No se etiqueta mal:
 mientras tanto, no hay personas.
 
-Si el que falla es Groq, no hay otro proveedor de respaldo (OpenAI no recibe
-audio): queda el texto en vivo, se guarda una copia comprimida del audio
+Si el que falla es Groq, no hay otro proveedor de respaldo: queda el texto en vivo, se guarda una copia comprimida del audio
 (como mucho 48 h) y `retry_pending_text` la vuelve a mandar a Groq más tarde.
 Quien grabó recibe un aviso.
 

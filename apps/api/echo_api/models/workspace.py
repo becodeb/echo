@@ -195,17 +195,17 @@ class OrgAISettings(PKMixin, TimestampMixin, Base):
         UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
     )
     # LLM
-    llm_provider: Mapped[str | None] = mapped_column(String(40))  # openai|anthropic|gemini|groq|openrouter|ollama
+    llm_provider: Mapped[str | None] = mapped_column(String(40))  # anthropic|gemini|groq|openrouter|ollama
     llm_model: Mapped[str | None] = mapped_column(String(120))
     llm_api_key_enc: Mapped[str | None] = mapped_column(Text)
     llm_base_url: Mapped[str | None] = mapped_column(String(300))
     llm_temperature: Mapped[str | None] = mapped_column(String(10))
     # STT cloud fallback
-    stt_provider: Mapped[str | None] = mapped_column(String(40))  # bridge|openai|groq|deepgram
+    stt_provider: Mapped[str | None] = mapped_column(String(40))  # sin uso: siempre Groq (ai_settings.resolve_stt)
     stt_model: Mapped[str | None] = mapped_column(String(120))
     stt_api_key_enc: Mapped[str | None] = mapped_column(Text)
     # Embeddings
-    embeddings_provider: Mapped[str | None] = mapped_column(String(40))  # openai|ollama|none
+    embeddings_provider: Mapped[str | None] = mapped_column(String(40))  # sin uso: lo pone el servidor
     embeddings_model: Mapped[str | None] = mapped_column(String(120))
     embeddings_api_key_enc: Mapped[str | None] = mapped_column(Text)
     # Diarización

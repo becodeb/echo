@@ -218,7 +218,7 @@ VERY_LOW_LOGPROB = -1.5
 def is_unreliable(segment) -> bool:
     """Una frase que el propio modelo marca como probablemente inventada.
 
-    Solo con las señales de verbose_json (Groq, whisper-1); sin ellas, nunca.
+    Solo con las señales de verbose_json (Whisper en Groq); sin ellas, nunca.
     """
     no_speech = getattr(segment, "no_speech_prob", None)
     logprob = getattr(segment, "avg_logprob", None)

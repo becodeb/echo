@@ -34,7 +34,7 @@ from ..services.audit import audit
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
-LLM_PROVIDERS = ["openai", "anthropic", "gemini", "groq", "openrouter", "orcarouter", "gmi", "vercel", "deepseek", "ollama"]
+LLM_PROVIDERS = ["anthropic", "gemini", "groq", "openrouter", "orcarouter", "gmi", "vercel", "deepseek", "ollama"]
 
 
 async def get_superadmin(user: User = Depends(get_current_user)) -> User:

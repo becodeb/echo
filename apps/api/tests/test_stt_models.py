@@ -1,8 +1,6 @@
 """Cada modelo de transcripción recibe lo que acepta y se lee lo que devuelve.
 
-Verificado contra la API real (2026-09-26): gpt-4o-transcribe rechaza
-`verbose_json`, y los *-diarize rechazan el prompt (diccionario) y el idioma.
-Mandarles lo que no aceptan es un 400 por cada tramo de la reunión.
+Mandarle a un modelo lo que no acepta es un 400 por cada tramo de la reunión.
 """
 import asyncio
 import uuid
@@ -12,8 +10,7 @@ import httpx
 from conftest import EchoTestUser
 from test_levels import _sql
 
-from echo_api.services.stt.base import OPENAI_FILE_MODEL, OPENAI_LIVE_MODEL, get_stt_provider
-from echo_api.services.stt.whisper_api import response_format_for
+from echo_api.services.stt.base import get_stt_provider
 
 
 class _Capture:
@@ -43,58 +40,11 @@ def _run(monkeypatch, payload, call):
     return asyncio.run(call)
 
 
-def test_response_formats():
-    assert response_format_for("whisper-1") == "verbose_json"
-    assert response_format_for("whisper-large-v3-turbo") == "verbose_json"
-    assert response_format_for("gpt-4o-transcribe") == "json"
-    assert response_format_for("gpt-4o-mini-transcribe") == "json"
-    assert response_format_for("gpt-transcribe") == "json"
-    assert response_format_for("gpt-4o-transcribe-diarize") == "diarized_json"
-
-
-def test_openai_default_live_model_gets_dictionary_and_fills_the_window(monkeypatch):
-    provider = get_stt_provider("openai", "k")
-    assert provider.model == OPENAI_LIVE_MODEL == "gpt-4o-transcribe"
-    six_seconds = bytes(16000 * 2 * 6)
-    result = _run(
-        monkeypatch,
-        {"text": "Buenos días,  soy la directora."},
-        provider.transcribe_chunk(six_seconds, 16000, "es", ["Arroyo Arzubi", "Glifing"], offset_ms=12000),
-    )
-    form = _Capture.sent[0]
-    assert form["model"] == "gpt-4o-transcribe"
-    assert form["response_format"] == "json"
-    assert form["language"] == "es"
-    assert "Arroyo Arzubi" in form["prompt"]
-    [segment] = result.segments
-    assert segment.text == "Buenos días, soy la directora."
-    assert (segment.start_ms, segment.end_ms) == (12000, 18000)
-
-
-def test_openai_default_file_model_separates_speakers_without_prompt(monkeypatch):
-    provider = get_stt_provider("openai", "k")
-    assert provider.file_model == OPENAI_FILE_MODEL
-    payload = {
-        "duration": 9.0,
-        "segments": [
-            {"speaker": "A", "start": 0.0, "end": 3.0, "text": " Buenos días."},
-            {"speaker": "B", "start": 3.5, "end": 9.0, "text": " Venimos por Pedro."},
-        ],
-    }
-    result = _run(monkeypatch, payload, provider.transcribe_file(b"RIFF", "a.wav", "es", ["Glifing"]))
-    form = _Capture.sent[0]
-    assert form["model"] == "gpt-4o-transcribe-diarize"
-    assert form["response_format"] == "diarized_json"
-    assert form["chunking_strategy"] == "auto"
-    assert "prompt" not in form and "language" not in form
-    assert [s.speaker for s in result.segments] == ["Speaker A", "Speaker B"]
-    assert result.segments[1].end_ms == 9000
-
-
 def test_model_chosen_by_the_school_is_used_for_everything(monkeypatch):
-    provider = get_stt_provider("openai", "k", "whisper-1")
-    assert provider.model == provider.file_model == "whisper-1"
+    provider = get_stt_provider("groq", "k", "whisper-large-v3")
     _run(monkeypatch, {"segments": []}, provider.transcribe_chunk(bytes(3200), 16000, "es", ["x"]))
+    _run(monkeypatch, {"segments": []}, provider.transcribe_file(b"RIFF", "a.wav", "es", ["x"]))
+    assert [form["model"] for form in _Capture.sent] == ["whisper-large-v3"]
     assert _Capture.sent[0]["response_format"] == "verbose_json"
 
 

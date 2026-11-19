@@ -60,7 +60,6 @@ class _FakeApis:
 def _setup(monkeypatch, case: str, scribe_status: int = 200):
     monkeypatch.setattr(get_settings(), "elevenlabs_api_key", "xi-test")
     monkeypatch.setattr(get_settings(), "groq_api_key", "gsk-test")
-    monkeypatch.setattr(get_settings(), "openai_api_key", "")
     _FakeApis.requests = []
     _FakeApis.scribe = _fixture(f"scribe_{case}.json")
     _FakeApis.groq = _fixture(f"groq_{case}.json")
@@ -183,14 +182,14 @@ def test_with_minors_it_never_goes_to_elevenlabs(client, monkeypatch):
     _cleanup(meeting_id)
 
 
-def test_if_groq_fails_the_audio_never_goes_to_openai_and_is_retried(client, monkeypatch):
+def test_if_groq_fails_the_audio_goes_nowhere_else_and_is_retried(client, monkeypatch):
     _setup(monkeypatch, "2026-09-27")
-    # Aunque haya key de OpenAI en el servidor: OpenAI no recibe audio.
-    monkeypatch.setattr(get_settings(), "openai_api_key", "sk-openai")
+    # Aunque haya keys de otros proveedores en el servidor: el audio solo va a Groq.
+    monkeypatch.setattr(get_settings(), "deepgram_api_key", "dg-otra")
     _FakeApis.groq_status = 503
     user, meeting_id = _meeting(client, 20.4, [(0, 20400, "hola en vivo", None)], minors=True)
     assert asyncio.run(diarization.diarize_meeting(meeting_id)) is False
-    assert all("openai.com" not in url for url, _ in _FakeApis.requests)
+    assert all(url.startswith("https://api.groq.com/") for url, _ in _FakeApis.requests)
     rows, meeting = _transcript(client, user, meeting_id)
     # Queda el en vivo, la copia para reintentar y el aviso a quien grabó.
     assert [text for _, text in rows] == ["hola en vivo"]
@@ -209,7 +208,7 @@ def test_if_groq_fails_the_audio_never_goes_to_openai_and_is_retried(client, mon
     assert meeting["meta"]["text_status"] == "done" and "text_retry" not in meeting["meta"]
     assert not diarization.text_retry_path(meeting_id).exists()
     assert [u.provider for u in _usage(meeting_id)] == ["groq"]
-    assert all("openai.com" not in url for url, _ in _FakeApis.requests)
+    assert all(url.startswith("https://api.groq.com/") for url, _ in _FakeApis.requests)
     _cleanup(meeting_id)
 
 
