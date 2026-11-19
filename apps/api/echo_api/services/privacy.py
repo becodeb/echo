@@ -105,11 +105,18 @@ INSTITUTION_WORDS = {
 # Lo que antecede a un comienzo de oración (ahí la mayúscula no dice nada).
 _SENTENCE_START = set('.!?¿¡:;\n"«“(-•*>[]#|')
 
+# Sin ejemplos de marcadores a propósito: Claude Haiku copiaba los del ejemplo
+# ("[MADRE_1]", "[PERSONAL_1]") como si fueran personas de la reunión, y al
+# devolverles el nombre quedaba un marcador suelto o, peor, el nombre de otra
+# persona (medido el 19/11 con bench/claude_bench.py: 2 de 3 corridas).
 PRIVACY_NOTE = (
     "\n\nPrivacidad: los nombres propios y datos personales del texto fueron reemplazados por "
-    "marcadores entre corchetes ([ALUMNO_1], [MADRE_1], [PERSONAL_2], [NOMBRE_3], [NUMERO_1]...). "
-    "Cada marcador es una persona o dato concreto: usalo exactamente igual donde corresponda, "
-    "incluso en los campos de nombre, y no intentes adivinar ni inventar el dato real."
+    "marcadores entre corchetes, formados por un tipo en mayúsculas, un guion bajo y un número "
+    "(el tipo dice qué es: una persona según su rol, un nombre propio, un número, un dato). "
+    "Cada marcador es una persona o dato concreto: copialo exactamente igual donde corresponda, "
+    "incluso en los campos de nombre, y no intentes adivinar ni inventar el dato real. "
+    "Usá únicamente marcadores que estén escritos en el texto que recibís: nunca armes uno nuevo "
+    "ni le cambies el tipo o el número; a quien no tiene marcador nombralo como en el texto."
 )
 
 _WORD = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)?")

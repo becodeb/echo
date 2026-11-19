@@ -116,7 +116,7 @@ class TestAlucinaciones:
 def test_a_loop_of_the_model_is_left_once():
     from echo_api.services.stt.channels import strip_hallucinations
 
-    # gpt-4o-transcribe con el audio entero: "¿Cómo estás?" x100.
+    # Un modelo con el audio entero: "¿Cómo estás?" x100.
     assert strip_hallucinations(" ".join(["¿Cómo estás?"] * 100) + " Bien, ¿y vos?") == "¿Cómo estás? Bien, ¿y vos?"
     # Alguien probando el micrófono lo dice 5 veces: eso se dijo, queda.
     said = " ".join(["Uno dos tres probando."] * 5)

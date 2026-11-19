@@ -72,7 +72,7 @@ captura → STT → texto → separación de hablantes → borrar audio
 └──────┬──────┘  WS live   └──────┬───────┘        └──────────────┘
        │ audio (localhost)        │ LLM/STT/Embeddings providers
 ┌──────▼──────┐            ┌──────▼───────┐
-│ Echo Bridge │            │ OpenAI/Anthropic/Groq/…  (configurable)
+│ Echo Bridge │            │ Anthropic (Claude) / Groq / ElevenLabs  
 │   (Rust)    │            └──────────────┘
 └──────┬──────┘
        │ Murmur / whisper.cpp / servidor STT local
@@ -121,7 +121,7 @@ docker compose exec api python -m echo_api.seed
 ### Primera ejecución real
 
 1. Registrate y creá tu organización.
-2. **Ajustes → IA**: configurá tu proveedor LLM (OpenAI/Anthropic/Gemini/Groq/
+2. **Ajustes → IA**: configurá tu proveedor LLM (Anthropic/Gemini/Groq/
    OpenRouter/Ollama), su API key (se guarda cifrada) y el motor STT cloud de
    respaldo. Sin esto Echo transcribe pero no analiza — y lo dice claramente,
    nunca simula.
@@ -311,7 +311,7 @@ primero que resuelve**:
 | 1 | **Organización** | Ajustes → IA (key cifrada en DB) |
 | 2 | **Servidor** | `/admin` → default de la instalación (superadmin) |
 | 3 | **Entorno explícito** | `DEFAULT_LLM_PROVIDER` + `DEFAULT_LLM_MODEL` |
-| 4 | **Autodetección** | primera key presente: anthropic → openai → groq → openrouter → orcarouter → gmi → ollama |
+| 4 | **Autodetección** | primera key presente: anthropic → groq → openrouter → orcarouter → gmi → ollama |
 
 Si ninguno resuelve, no hay IA: las etapas se saltean y la UI lo dice. Nada se
 simula.
@@ -326,7 +326,7 @@ Dos comportamientos que sorprenden y conviene saber:
   nivel siguiente. Es decir: el provider que elegiste se respeta aunque la key
   venga del `.env`. (`ollama` es la excepción, no necesita key.)
 - **`DEFAULT_LLM_PROVIDER` vacío significa autodetectar.** Explicitarlo evita
-  que cargar una key para STT —por ejemplo la de OpenAI— te cambie de golpe el
+  que cargar una key para STT —por ejemplo la de Groq— te cambie de golpe el
   modelo del chat.
 
 Y una asimetría real: **sólo el LLM tiene el nivel 2.** `resolve_stt` y
@@ -348,7 +348,7 @@ Ver `.env.example`. Claves:
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Habilitan Google Login y Drive. Sin las dos, ambas se apagan |
 | `GOOGLE_REDIRECT_URI` | Opcional: pisa el callback derivado de `API_PUBLIC_URL` |
 | `DEFAULT_LLM_PROVIDER` / `DEFAULT_LLM_MODEL` | Nivel 3 de la cadena de precedencia. Vacío = autodetectar |
-| `OPENAI_API_KEY`… | Defaults globales opcionales de providers |
+| `ANTHROPIC_API_KEY`, `GROQ_API_KEY`, `ELEVENLABS_API_KEY`… | Keys de los providers. En producción: `DEFAULT_LLM_PROVIDER=anthropic`, `DEFAULT_LLM_MODEL=claude-haiku-5-5,claude-sonnet-5-5` |
 
 Las keys por organización se configuran desde la UI y **siempre** se guardan
 cifradas; nunca vuelven completas al frontend ni aparecen en logs.
@@ -377,10 +377,10 @@ Config del bridge: `%APPDATA%/echo-bridge/config.json` (Windows) o
 
 | Rol | Opciones |
 |---|---|
-| LLM | OpenAI, Anthropic, Gemini, Groq, OpenRouter, Ollama (ningún modelo hardcodeado) |
+| LLM | **Anthropic (Claude Haiku 5.5, con Sonnet 5.5 de reserva)**; también Gemini, Groq, OpenRouter, Ollama (ningún modelo hardcodeado) |
 | STT local | **Parakeet/sherpa-onnx (motor de Murmur — instalado)**, whisper.cpp, servidor compatible (vía Echo Bridge) |
-| STT cloud | OpenAI Whisper, Groq, Deepgram |
-| Embeddings | OpenAI, Ollama (pgvector con normalización de dimensión) |
+| STT cloud | Groq (en vivo), ElevenLabs Scribe (quién habló), Deepgram |
+| Embeddings | Modelo local en el servidor (multilingual-e5-small en ONNX, 384 dimensiones; `services/embeddings.py`), u Ollama |
 
 ## Tests
 

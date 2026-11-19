@@ -18,3 +18,8 @@ reportlab==4.4.0
 psycopg[binary]==3.2.9
 email-validator==2.2.0
 sherpa-onnx==1.13.8
+# Claude (services/llm/base.py): SDK oficial de Anthropic.
+anthropic==2.10.0
+# Índice de búsqueda local (services/embeddings.py).
+onnxruntime==1.32.0
+sentencepiece==0.2.3

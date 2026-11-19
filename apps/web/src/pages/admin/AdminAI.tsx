@@ -10,7 +10,7 @@ import { Button, Card, Input, Spinner } from "../../components/ui";
  * nunca lee una key: la carga y la ve enmascarada.
  */
 
-const LLM_PROVIDERS = ["openai", "anthropic", "gemini", "groq", "openrouter", "orcarouter", "gmi", "vercel", "deepseek", "ollama"];
+const LLM_PROVIDERS = ["anthropic", "gemini", "groq", "openrouter", "orcarouter", "gmi", "vercel", "deepseek", "ollama"];
 const PROVIDER_OPTIONS = LLM_PROVIDERS.map((provider) => ({ value: provider, label: provider }));
 
 /** El modelo de una sede: va dentro de su ficha en el panel. */
@@ -72,7 +72,7 @@ export function OrgAIForm({ org }: { org: AdminOrgOut }) {
         />
         <Input
           label="Modelo"
-          placeholder="ej: gpt-4o-mini, anthropic/claude-sonnet-4.5"
+          placeholder="ej: claude-haiku-5-5,claude-sonnet-5-5"
           value={form.llm_model}
           onChange={(event) => setForm({ ...form, llm_model: event.target.value })}
         />

@@ -51,7 +51,6 @@ const KIND_LABEL: Record<string, string> = {
 const PROVIDER_LABEL: Record<string, string> = {
   groq: "Groq",
   elevenlabs: "ElevenLabs",
-  openai: "OpenAI",
   anthropic: "Anthropic",
   deepgram: "Deepgram",
 };

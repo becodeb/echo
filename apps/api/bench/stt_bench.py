@@ -17,8 +17,6 @@ Variantes:
   (Scribe → turnos desde las palabras).
 - prod_final sin personas: la misma pasada con Groq (plan Base sin crédito,
   reuniones con menores).
-- Con --openai (gasta en OpenAI; Bauti pidió no usarlo): los modelos de
-  OpenAI × pre-procesados (raw, norm, vad, vad+norm).
 
 El audio real no va al repo: se pasa con --audio.
 """
@@ -44,14 +42,11 @@ sys.path.insert(0, str(HERE.parent))
 import metrics  # noqa: E402
 from metrics import Turn  # noqa: E402
 
-URL = "https://api.openai.com/v1/audio/transcriptions"
 GROQ_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 SCRIBE_URL = "https://api.elevenlabs.io/v1/speech-to-text"
 SR = 16000
 CACHE = HERE / ".cache"
 
-MODELS = ["whisper-1", "gpt-4o-transcribe", "gpt-4o-transcribe-diarize"]
-PREPROCESS = ["raw", "norm", "vad", "vad+norm"]
 
 
 # ── Audio ────────────────────────────────────────────────────────
@@ -130,26 +125,23 @@ def unmap(ms: int, mapping: list[tuple[int, int, int]] | None) -> int:
 # ── API con caché ────────────────────────────────────────────────
 
 
-def _key(form: dict, audio: bytes, run: int, url: str = URL) -> str:
+def _key(form: dict, audio: bytes, run: int, url: str = GROQ_URL) -> str:
     h = hashlib.sha256(audio)
     h.update(json.dumps(form, sort_keys=True).encode())
     h.update(str(run).encode())
-    if url != URL:  # las claves de OpenAI quedan como estaban: su caché sigue sirviendo
-        h.update(url.encode())
+    h.update(url.encode())
     return h.hexdigest()[:24]
 
 
 def _auth(url: str) -> dict:
     if url == SCRIBE_URL:
         return {"xi-api-key": os.environ["ELEVENLABS_API_KEY"]}
-    if url == GROQ_URL:
-        return {"Authorization": f"Bearer {os.environ['GROQ_API_KEY']}"}
-    return {"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"}
+    return {"Authorization": f"Bearer {os.environ['GROQ_API_KEY']}"}
 
 
 async def transcribe(
     client: httpx.AsyncClient, sem: asyncio.Semaphore, form: dict, audio: bytes, run: int, fresh: bool,
-    url: str = URL, filename: str = "audio.wav",
+    url: str = GROQ_URL, filename: str = "audio.wav",
 ) -> dict:
     CACHE.mkdir(exist_ok=True)
     path = CACHE / f"{_key(form, audio, run, url)}.json"
@@ -199,20 +191,6 @@ def scribe_form(language: str | None, vocabulary: list[str]) -> dict:
     from echo_api.services.stt.elevenlabs import ElevenLabsProvider
 
     return ElevenLabsProvider("x").form(language, vocabulary)
-
-
-def form_for(model: str, language: str | None, prompt: str | None) -> dict:
-    if "diarize" in model:
-        form = {"model": model, "response_format": "diarized_json", "chunking_strategy": "auto"}
-        if language:
-            form["language"] = language
-        return form
-    form = {"model": model, "response_format": "verbose_json" if model == "whisper-1" else "json"}
-    if language:
-        form["language"] = language
-    if prompt:
-        form["prompt"] = prompt
-    return form
 
 
 def to_turns(body: dict, mapping) -> list[Turn]:
@@ -313,9 +291,8 @@ async def main() -> None:
     parser.add_argument("--audio", required=True)
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--fresh", action="store_true")
-    parser.add_argument("--only", help="variantes separadas por coma (p. ej. prod_final,gpt-4o-transcribe/raw)")
+    parser.add_argument("--only", help="variantes separadas por coma (p. ej. prod_final,groq/raw)")
     parser.add_argument("--no-api", action="store_true", help="solo el transcript exportado de producción")
-    parser.add_argument("--openai", action="store_true", help="también los modelos de OpenAI (gasta en OpenAI)")
     parser.add_argument("--out", default="results.json", help="archivo de resultados dentro del caso")
     args = parser.parse_args()
 
@@ -360,26 +337,6 @@ async def main() -> None:
                     return not wanted or name in wanted
 
                 raw = variants["raw"][0]
-                if args.openai:
-                    jobs = []
-                    for model in MODELS:
-                        for pre in PREPROCESS:
-                            name = f"{model}/{pre}"
-                            if not want(name):
-                                continue
-                            pcm, mapping = variants[pre]
-                            # Idioma y diccionario fijos: así va a producción.
-                            prompt = ", ".join(vocabulary) + "." if vocabulary else None
-                            form = form_for(model, language, prompt)
-                            jobs.append((name, mapping, transcribe(client, sem, form, wav(pcm), run, args.fresh)))
-                    for name, mapping, job in jobs:
-                        payload = await job
-                        if payload["status"] >= 400:
-                            print(f"  {name}: API {payload['status']}: {json.dumps(payload['body'])[:200]}")
-                            results.append({"variant": name, "run": run, "error": payload["body"]})
-                            continue
-                        record(name, run, to_turns(payload["body"], mapping), {"latency_ms": payload["latency_ms"]})
-
                 if want("groq/raw") or want("prod_final sin personas"):
                     form = groq_form(language, vocabulary)
                     payload = await transcribe(client, sem, form, wav(raw), run, args.fresh, GROQ_URL)

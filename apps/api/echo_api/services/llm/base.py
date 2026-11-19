@@ -1,11 +1,13 @@
 """Abstracción LLMProvider.
 
-Un solo cliente OpenAI-compatible cubre OpenAI, Groq, OpenRouter, GMI Cloud,
-Vercel AI Gateway, Ollama y Gemini (endpoint compatible); Anthropic tiene cliente propio. El modelo NUNCA
-está hardcodeado: viene de la configuración de la organización.
+Echo usa Claude (Anthropic) con su SDK oficial: `AnthropicProvider`. Un
+cliente genérico del formato chat/completions cubre a los demás (Groq,
+OpenRouter, GMI Cloud, Vercel AI Gateway, DeepSeek, Ollama y Gemini). El modelo
+NUNCA está hardcodeado: viene de la configuración.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import Callable
@@ -13,7 +15,11 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 import re
 import time
+import weakref
 
+# Se importa al arrancar y no en la primera llamada: el SDK tarda en cargar
+# (segundos), y esa espera caía en la primera acta después de cada deploy.
+import anthropic
 import httpx
 
 from ..stt.base import post_with_rate_limit
@@ -48,8 +54,7 @@ def collect_usage():
         _usage.reset(token)
 
 
-# Cuánto razona un modelo razonador (GPT-5.x/6.x) en las llamadas de adentro
-# del bloque. Redactar el acta o el resumen a partir del transcript no gana
+# Cuánto piensa el modelo (Claude) en las llamadas de adentro del bloque. Redactar el acta o el resumen a partir del transcript no gana
 # nada pensando y sí tarda: medido el 27/10 con actas reales, sin razonar sale
 # en ~8 s en vez de ~16 s, y con el mismo contenido. Lo que decide (tareas,
 # verificación) sigue en "low".
@@ -151,15 +156,7 @@ def parse_json_loose(text: str) -> dict | list:
 REASONING_TOKEN_MARGIN = 8000
 
 
-def is_reasoning_model(model: str) -> bool:
-    """GPT-5.x, GPT-6.x y serie o de OpenAI, también detrás de un gateway (`openai/gpt-5.5`)."""
-    name = (model or "").lower().rsplit("/", 1)[-1]
-    if "-chat" in name:
-        return False
-    return name.startswith(("gpt-5", "gpt-6")) or bool(re.match(r"o\d", name))
-
-
-class OpenAICompatibleProvider(LLMProvider):
+class ChatCompletionsProvider(LLMProvider):
     def __init__(
         self,
         name: str,
@@ -189,17 +186,9 @@ class OpenAICompatibleProvider(LLMProvider):
             "model": self.model,
             "messages": [{"role": "system", "content": system}, *messages],
         }
-        if is_reasoning_model(self.model):
-            # GPT-5.x / o-series rechazan `max_tokens` y cualquier temperatura
-            # distinta de 1. El razonamiento consume del mismo techo, así que
-            # se le suma margen: sin eso vuelve 200 con el contenido vacío.
-            payload["reasoning_effort"] = _effort.get()
-            if not self.omit_max_tokens and max_tokens is not None:
-                payload["max_completion_tokens"] = max_tokens + REASONING_TOKEN_MARGIN
-        else:
-            payload["temperature"] = temperature
-            if not self.omit_max_tokens and max_tokens is not None:
-                payload["max_tokens"] = max_tokens
+        payload["temperature"] = temperature
+        if not self.omit_max_tokens and max_tokens is not None:
+            payload["max_tokens"] = max_tokens
         if self.name == "deepseek":
             # DeepSeek V4 razona por defecto y el razonamiento sale del mismo
             # max_tokens: el verificador (400 tokens) volvía vacío y la cadena
@@ -273,17 +262,6 @@ class OpenAICompatibleProvider(LLMProvider):
                 response = await post_with_rate_limit(
                     client, f"{self.base_url}/chat/completions", json=payload, headers=headers
                 )
-                if (
-                    response.status_code == 400
-                    and payload.get("reasoning_effort", "low") != "low"
-                    and "reasoning_effort" in response.text
-                ):
-                    # Un modelo (o un gateway) que no acepta ese nivel: se
-                    # repite con el de siempre en vez de perder el acta.
-                    payload["reasoning_effort"] = "low"
-                    response = await post_with_rate_limit(
-                        client, f"{self.base_url}/chat/completions", json=payload, headers=headers
-                    )
         except httpx.HTTPError as exc:
             raise LLMError(f"Error de red con {self.name}: {exc}") from exc
         latency_ms = int((time.monotonic() - started) * 1000)
@@ -313,47 +291,158 @@ class OpenAICompatibleProvider(LLMProvider):
         return content
 
 
+# Claude (19/11: "acta, summaries, tasks, names... que lo haga Haiku"). Qué se
+# le manda según lo que pide quien llama con `reasoning(...)`:
+#   "none" → sin pensar: redactar el acta, el resumen o los nombres a partir del
+#            transcript no gana nada pensando y sí tarda.
+#   "low"  → piensa lo que le haga falta (adaptativo) con esfuerzo bajo: lo que
+#            decide (tareas, verificación, chat).
+# El esfuerzo también regula cuánto escribe, así que va aunque no piense.
+# Medido con una reunión real de 28 minutos (bench/claude_bench.py), Haiku 5.5:
+# el acta sin pensar, 5-7 s con esfuerzo bajo, medio o alto (el mismo
+# contenido); pensando, 12-20 s. La primera letra llega a los 0,6 s. Sonnet 5.5
+# tarda el doble y cuesta veinte veces más: queda de reserva.
+CLAUDE_EFFORT = {"none": "low", "low": "low", "medium": "medium", "high": "high"}
+CLAUDE_DEFAULT_MAX_TOKENS = 16000
+CLAUDE_TIMEOUT_SECONDS = 180
+
+
+def _claude_thinking_off(model: str) -> dict | None:
+    """Cómo se le pide a cada Claude que no piense (None = no se puede: se omite)."""
+    name = (model or "").lower()
+    if name.startswith("claude-sonnet-5-5"):
+        # Sonnet 5.5 rechaza "disabled" con un 400; su forma de apagarlo es esta.
+        return {"type": "between_tools"}
+    if name.startswith(("claude-opus-5-5", "claude-fable", "claude-mythos")):
+        return None  # siempre piensan; solo se les regula el esfuerzo
+    return {"type": "disabled"}
+
+
+_claude_clients: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def _claude_client(api_key: str, base_url: str | None):
+    """Un cliente por key (y por loop): las llamadas reusan las conexiones.
+
+    El acta, el resumen, las tareas y las verificaciones son decenas de
+    llamadas seguidas; con un cliente nuevo cada vez, cada una vuelve a
+    negociar la conexión con Anthropic antes de empezar.
+    """
+    per_loop = _claude_clients.setdefault(asyncio.get_running_loop(), {})
+    key = (api_key, base_url)
+    if key not in per_loop:
+        per_loop[key] = anthropic.AsyncAnthropic(api_key=api_key, base_url=base_url, timeout=CLAUDE_TIMEOUT_SECONDS)
+    return per_loop[key]
+
+
+def _claude_messages(messages: list[dict]) -> list[dict]:
+    """Lo que la API de Claude acepta: turnos user/assistant con texto, que
+    empiezan y terminan en el usuario (Haiku 5.5 no toma respuestas empezadas)."""
+    clean = [
+        {"role": m["role"], "content": str(m.get("content") or "")}
+        for m in messages
+        if m.get("role") in ("user", "assistant") and str(m.get("content") or "").strip()
+    ]
+    while clean and clean[0]["role"] == "assistant":
+        clean.pop(0)
+    while clean and clean[-1]["role"] == "assistant":
+        clean.pop()
+    return clean
+
+
 class AnthropicProvider(LLMProvider):
+    """Claude por el SDK oficial de Anthropic.
+
+    No se manda `temperature`: los Claude actuales (Haiku 5.5, Sonnet 5.5)
+    devuelven 400 con cualquier valor que no sea el de fábrica. Siempre se lee
+    en streaming: es lo que deja ver el acta mientras se escribe y lo que evita
+    que una respuesta larga se corte por tiempo.
+    """
+
     name = "anthropic"
 
-    def __init__(self, api_key: str, model: str):
+    def __init__(self, api_key: str, model: str, base_url: str | None = None):
         self.api_key = api_key
         self.model = model
+        self.base_url = base_url
 
-    async def chat(self, system, messages, temperature=0.2, max_tokens=4096) -> str:
+    def _request(self, system, messages, max_tokens) -> tuple[dict, dict]:
+        """El pedido y, aparte, lo opcional (pensar o no, esfuerzo)."""
+        effort = _effort.get()
+        thinking_off = effort == "none"
+        budget = max_tokens or CLAUDE_DEFAULT_MAX_TOKENS
+        if not thinking_off:
+            # Lo que piensa sale del mismo techo: sin margen puede gastárselo
+            # todo pensando y devolver la respuesta vacía.
+            budget += REASONING_TOKEN_MARGIN
+        request: dict = {"model": self.model, "messages": _claude_messages(messages), "max_tokens": budget}
+        if system:
+            request["system"] = system
+        knobs: dict = {"output_config": {"effort": CLAUDE_EFFORT.get(effort, "low")}}
+        if thinking_off:
+            off = _claude_thinking_off(self.model)
+            if off is not None:
+                knobs["thinking"] = off
+        return request, knobs
+
+    async def _send(self, client, request: dict, on_text):
+        async with client.messages.stream(**request) as stream:
+            if on_text is not None:
+                text = ""
+                async for delta in stream.text_stream:
+                    text += delta
+                    _tell(on_text, text)
+            return await stream.get_final_message()
+
+    async def chat(self, system, messages, temperature=0.2, max_tokens: int | None = 4096) -> str:
+        request, knobs = self._request(system, messages, max_tokens)
+        if not request["messages"]:
+            raise LLMError("No hay nada para preguntarle a Claude")
+        on_text = _on_text.get()
         started = time.monotonic()
         try:
-            async with httpx.AsyncClient(timeout=180) as client:
-                response = await client.post(
-                    "https://api.anthropic.com/v1/messages",
-                    headers={
-                        "x-api-key": self.api_key,
-                        "anthropic-version": "2023-06-01",
-                        "Content-Type": "application/json",
-                    },
-                    json={
-                        "model": self.model,
-                        "system": system,
-                        "messages": messages,
-                        "temperature": temperature,
-                        "max_tokens": max_tokens,
-                    },
-                )
-        except httpx.HTTPError as exc:
+            client = _claude_client(self.api_key, self.base_url)
+            try:
+                message = await self._send(client, {**request, **knobs}, on_text)
+            except anthropic.BadRequestError as exc:
+                # Un Claude que no toma el esfuerzo o esa forma de no pensar
+                # (los anteriores): se repite pelado en vez de perder el acta.
+                if not any(word in str(exc) for word in ("thinking", "effort", "output_config")):
+                    raise
+                log.info("llm anthropic model=%s: sin esfuerzo ni thinking (%s)", self.model, str(exc)[:160])
+                message = await self._send(client, request, on_text)
+        except anthropic.AuthenticationError as exc:
+            raise LLMError("API key de Anthropic inválida") from exc
+        except anthropic.RateLimitError as exc:
+            raise LLMError("Rate limit de Anthropic; probá de nuevo en unos segundos") from exc
+        except anthropic.APIStatusError as exc:
+            raise LLMError(f"Anthropic devolvió {exc.status_code}: {str(exc.message)[:300]}") from exc
+        except anthropic.APIConnectionError as exc:
             raise LLMError(f"Error de red con Anthropic: {exc}") from exc
-        latency_ms = int((time.monotonic() - started) * 1000)
-        log.info("llm anthropic model=%s latency_ms=%d status=%d", self.model, latency_ms, response.status_code)
-        if response.status_code == 401:
-            raise LLMError("API key de Anthropic inválida")
-        if response.status_code == 429:
-            raise LLMError("Rate limit de Anthropic; probá de nuevo en unos segundos")
-        if response.status_code >= 400:
-            raise LLMError(f"Anthropic devolvió {response.status_code}: {response.text[:300]}")
-        data = response.json()
-        usage = data.get("usage") or {}
-        note_usage("anthropic", self.model, usage.get("input_tokens"), usage.get("output_tokens"))
-        parts = [block.get("text", "") for block in data.get("content", []) if block.get("type") == "text"]
-        return "".join(parts)
+        except anthropic.AnthropicError as exc:
+            raise LLMError(f"Error con Anthropic: {exc}") from exc
+        usage = message.usage
+        tokens_in = (
+            (usage.input_tokens or 0)
+            + (getattr(usage, "cache_creation_input_tokens", 0) or 0)
+            + (getattr(usage, "cache_read_input_tokens", 0) or 0)
+        )
+        log.info(
+            "llm anthropic model=%s latency_ms=%d stop=%s in=%d out=%d",
+            self.model, int((time.monotonic() - started) * 1000), message.stop_reason, tokens_in, usage.output_tokens or 0,
+        )
+        note_usage("anthropic", self.model, tokens_in, usage.output_tokens)
+        text = "".join(block.text for block in message.content if block.type == "text")
+        if message.stop_reason == "refusal":
+            # Los filtros de seguridad cortaron la respuesta: es una falla, y
+            # como tal puede probar el siguiente modelo de la cadena.
+            raise LLMError("Claude no quiso responder este pedido (refusal)")
+        if not text.strip():
+            detail = " (se quedó sin tokens pensando)" if message.stop_reason == "max_tokens" else ""
+            raise LLMError(f"Anthropic devolvió una respuesta vacía{detail}")
+        if message.stop_reason == "max_tokens":
+            log.warning("llm anthropic model=%s: respuesta cortada por max_tokens (%d)", self.model, request["max_tokens"])
+        return text
 
 
 class FakeLLMProvider(LLMProvider):
@@ -412,7 +501,7 @@ class FallbackLLMProvider(LLMProvider):
 
 
 KNOWN_PROVIDERS = {
-    "openai", "anthropic", "gemini", "groq", "openrouter", "orcarouter", "gmi", "vercel",
+    "anthropic", "gemini", "groq", "openrouter", "orcarouter", "gmi", "vercel",
     "deepseek", "ollama",
 }
 
@@ -420,7 +509,7 @@ KNOWN_PROVIDERS = {
 def get_llm_provider(provider: str, api_key: str, model: str, base_url: str | None = None) -> LLMProvider:
     # Varios modelos separados por coma = cadena con reserva, en ese orden.
     # Un eslabón puede ser de otro proveedor con `proveedor:modelo`
-    # (ej. "deepseek-v4-pro,openai:gpt-5.5"): usa la key de ese proveedor en
+    # (ej. "deepseek-v4-pro,anthropic:claude-haiku-5-5"): usa la key de ese proveedor en
     # el entorno. Así quedarse sin saldo en uno no deja la reunión sin acta.
     if "," in (model or ""):
         chain = [
@@ -456,26 +545,24 @@ def _single_provider(provider: str, api_key: str, model: str, base_url: str | No
     provider = (provider or "").lower()
     if provider == "anthropic":
         return AnthropicProvider(api_key, model)
-    if provider == "openai":
-        return OpenAICompatibleProvider("openai", base_url or "https://api.openai.com/v1", api_key, model)
     if provider == "groq":
-        return OpenAICompatibleProvider("groq", base_url or "https://api.groq.com/openai/v1", api_key, model)
+        return ChatCompletionsProvider("groq", base_url or "https://api.groq.com/openai/v1", api_key, model)
     if provider == "openrouter":
-        return OpenAICompatibleProvider("openrouter", base_url or "https://openrouter.ai/api/v1", api_key, model)
+        return ChatCompletionsProvider("openrouter", base_url or "https://openrouter.ai/api/v1", api_key, model)
     if provider == "orcarouter":
-        return OpenAICompatibleProvider(
+        return ChatCompletionsProvider(
             "orcarouter", base_url or "https://api.orcarouter.ai/v1", api_key, model
         )
     if provider == "deepseek":
-        return OpenAICompatibleProvider(
+        return ChatCompletionsProvider(
             "deepseek", base_url or "https://api.deepseek.com/v1", api_key, model
         )
     if provider == "vercel":
-        return OpenAICompatibleProvider(
+        return ChatCompletionsProvider(
             "vercel", base_url or "https://ai-gateway.vercel.sh/v1", api_key, model
         )
     if provider == "gmi":
-        return OpenAICompatibleProvider(
+        return ChatCompletionsProvider(
             "gmi",
             base_url or "https://api.gmi-serving.com/v1",
             api_key,
@@ -483,14 +570,14 @@ def _single_provider(provider: str, api_key: str, model: str, base_url: str | No
             omit_max_tokens=True,
         )
     if provider == "gemini":
-        return OpenAICompatibleProvider(
+        return ChatCompletionsProvider(
             "gemini",
             base_url or "https://generativelanguage.googleapis.com/v1beta/openai",
             api_key,
             model,
         )
     if provider == "ollama":
-        return OpenAICompatibleProvider("ollama", (base_url or "http://localhost:11434") + "/v1", api_key, model)
+        return ChatCompletionsProvider("ollama", (base_url or "http://localhost:11434") + "/v1", api_key, model)
     if provider == "fake":
         return FakeLLMProvider()
     raise ValueError(f"Proveedor LLM desconocido: {provider}")

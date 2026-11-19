@@ -10,7 +10,7 @@
      a propósito: es lo que permite cambiar la key sin redeploy.
   3. **Entorno explícito** — `DEFAULT_LLM_PROVIDER` + `DEFAULT_LLM_MODEL`.
   4. **Autodetección** — la primera key presente en el entorno, en orden fijo:
-     anthropic → openai → groq → openrouter → orcarouter → gmi → ollama.
+     anthropic → groq → openrouter → orcarouter → gmi → ollama.
 
 Si ninguno resuelve devuelve `None`: no hay IA configurada, y quien llama
 saltea la etapa en vez de simularla.
@@ -26,10 +26,14 @@ Dos matices que sorprenden:
   lo usa el panel de admin para probar la conexión sin tomar prestada la
   configuración de ninguna organización.
 
-`resolve_stt` y `resolve_embeddings` solo miran el entorno: la transcripción
-es siempre Groq con la key de Becode (OpenAI no recibe audio, ni como
-respaldo; docs/plan-correcciones.md §1.2) y los embeddings los pone el
-servidor. Lo que un colegio haya guardado antes en esas columnas no se usa.
+`resolve_stt` y `resolve_embeddings` no miran la organización: la
+transcripción es siempre Groq con la key de Becode (sin otro proveedor de
+respaldo; docs/plan-correcciones.md §1.2) y el índice de búsqueda se arma en
+el servidor, con un modelo local (services/embeddings.py). Lo que un colegio
+haya guardado antes en esas columnas no se usa.
+
+Un proveedor que Echo ya no trae (`_usable`) se saltea como si no estuviera
+configurado: una fila vieja no deja a nadie sin acta.
 
 Nunca se expone la key completa al frontend.
 """
@@ -62,7 +66,7 @@ class SttConfig:
 
 @dataclass
 class EmbeddingsConfig:
-    provider: str  # openai|ollama|none
+    provider: str  # local|ollama (o fake en los tests)
     model: str
     api_key: str
     base_url: str | None = None
@@ -77,7 +81,7 @@ async def get_org_ai_settings(db: AsyncSession, org_id: uuid.UUID) -> OrgAISetti
 async def resolve_llm(db: AsyncSession, org_id: uuid.UUID) -> LLMConfig | None:
     env = get_settings()
     row = await get_org_ai_settings(db, org_id)
-    if row and row.llm_provider:
+    if row and _usable(row.llm_provider):
         key = decrypt_secret(row.llm_api_key_enc) if row.llm_api_key_enc else ""
         if not key:
             key = _env_key_for(row.llm_provider)
@@ -100,7 +104,7 @@ async def resolve_llm(db: AsyncSession, org_id: uuid.UUID) -> LLMConfig | None:
     server = (
         await db.execute(select(ServerAISettings).limit(1))
     ).scalar_one_or_none()
-    if server and server.llm_provider:
+    if server and _usable(server.llm_provider):
         key = decrypt_secret(server.llm_api_key_enc) if server.llm_api_key_enc else ""
         if not key:
             key = _env_key_for(server.llm_provider)
@@ -114,8 +118,8 @@ async def resolve_llm(db: AsyncSession, org_id: uuid.UUID) -> LLMConfig | None:
             )
 
     # defaults de entorno
-    if env.default_llm_provider:
-        provider = env.default_llm_provider
+    if _usable(env.default_llm_provider):
+        provider = env.default_llm_provider.lower()
         key = _env_key_for(provider)
         if key or provider == "ollama":
             return LLMConfig(
@@ -126,8 +130,6 @@ async def resolve_llm(db: AsyncSession, org_id: uuid.UUID) -> LLMConfig | None:
             )
     if env.anthropic_api_key:
         return LLMConfig("anthropic", _env_default_model("anthropic"), env.anthropic_api_key)
-    if env.openai_api_key:
-        return LLMConfig("openai", _env_default_model("openai"), env.openai_api_key)
     if env.groq_api_key:
         return LLMConfig("groq", _env_default_model("groq"), env.groq_api_key)
     if env.openrouter_api_key:
@@ -154,9 +156,14 @@ async def resolve_stt(db: AsyncSession, org_id: uuid.UUID) -> SttConfig | None:
 
 
 async def resolve_embeddings(db: AsyncSession, org_id: uuid.UUID) -> EmbeddingsConfig | None:
+    """El índice de búsqueda se arma en el servidor (services/embeddings.py):
+    ningún texto sale a un tercero para esto. Sin `LOCAL_EMBEDDINGS=true` no
+    hay índice y se busca por palabras."""
+    from . import embeddings
+
     env = get_settings()
-    if env.openai_api_key:
-        return EmbeddingsConfig("openai", "text-embedding-3-small", env.openai_api_key)
+    if env.local_embeddings and embeddings.local_available():
+        return EmbeddingsConfig("local", embeddings.LOCAL_MODEL, "")
     if env.ollama_base_url:
         return EmbeddingsConfig("ollama", "nomic-embed-text", "", base_url=env.ollama_base_url)
     return None
@@ -175,10 +182,16 @@ async def get_vocabulary(db: AsyncSession, org_id: uuid.UUID) -> list[str]:
     return list(rows)
 
 
+def _usable(provider: str | None) -> bool:
+    """Un proveedor de IA de texto que este Echo sabe usar."""
+    from .llm.base import KNOWN_PROVIDERS
+
+    return bool(provider) and provider.lower() in KNOWN_PROVIDERS | {"fake"}
+
+
 def _env_key_for(provider: str) -> str:
     env = get_settings()
     return {
-        "openai": env.openai_api_key,
         "anthropic": env.anthropic_api_key,
         "groq": env.groq_api_key,
         "elevenlabs": env.elevenlabs_api_key,
@@ -198,15 +211,15 @@ def _env_default_model(provider: str) -> str:
 
 def _default_model(provider: str) -> str:
     return {
-        "openai": "gpt-6-luna",
-        "anthropic": "claude-sonnet-5",
+        # Haiku y, si falla, Sonnet (cadena con reserva, services/llm/base.py).
+        "anthropic": "claude-haiku-5-5,claude-sonnet-5-5",
         "gemini": "gemini-2.0-flash",
-        # Groq retiró llama-3.3-70b (404 el 30/9/2026); gpt-oss-120b anda bien en castellano.
-        "groq": "openai/gpt-oss-120b",
+        # Groq retiró llama-3.3-70b (404 el 30/9/2026).
+        "groq": "qwen/qwen3.8-27b",
         "openrouter": "anthropic/claude-sonnet-4.5",
         "gmi": "MiniMaxAI/MiniMax-M3",
         "orcarouter": "orcarouter/free",
         "vercel": "deepseek/deepseek-v4-pro",
         "deepseek": "deepseek-v4-pro",
         "ollama": "llama3.1",
-    }.get(provider, "gpt-4o-mini")
+    }.get(provider, "claude-haiku-5-5")

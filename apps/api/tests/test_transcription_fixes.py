@@ -114,7 +114,7 @@ def test_live_audio_is_retried_and_the_flush_is_confirmed(client, monkeypatch):
                                                   end_ms=offset_ms + duration)])
 
     async def fake_resolve_stt(db, org_id):
-        return SttConfig(provider="openai", model=None, api_key="x")
+        return SttConfig(provider="groq", model=None, api_key="x")
 
     monkeypatch.setattr(live_module, "resolve_stt", fake_resolve_stt)
     monkeypatch.setattr(live_module, "get_stt_provider", lambda *args, **kwargs: FlakySTT())
@@ -198,26 +198,26 @@ def test_a_short_answer_said_twice_is_kept():
 
 
 def test_audio_only_goes_to_groq_whatever_the_campus_saved(monkeypatch):
-    """OpenAI no recibe audio: ni por defecto, ni como respaldo, ni porque una
-    sede lo haya elegido con su key (los colegios ya no eligen motor)."""
+    """Ningún otro proveedor recibe audio: ni por defecto, ni como respaldo, ni
+    porque una sede lo haya elegido con su key (los colegios ya no eligen motor)."""
     from types import SimpleNamespace
 
     from echo_api.config import get_settings
     from echo_api.services import ai_settings, diarization
 
-    picked = SimpleNamespace(stt_provider="openai", stt_model=None, stt_api_key_enc="cifrada")
+    picked = SimpleNamespace(stt_provider="deepgram", stt_model=None, stt_api_key_enc="cifrada")
 
     async def org_settings(db, org_id):
         return picked
 
     monkeypatch.setattr(ai_settings, "get_org_ai_settings", org_settings)
     monkeypatch.setattr(ai_settings, "decrypt_secret", lambda value: "sk-propia")
-    monkeypatch.setattr(get_settings(), "openai_api_key", "sk-openai")
+    monkeypatch.setattr(get_settings(), "deepgram_api_key", "dg-otra")
     monkeypatch.setattr(get_settings(), "groq_api_key", "gsk-groq")
     config = asyncio.run(ai_settings.resolve_stt(None, uuid.uuid4()))
     assert (config.provider, config.api_key) == ("groq", "gsk-groq")
     assert diarization._text_engine(config).name == "groq"
-    # Sin Groq no hay transcripción en la nube, en vez de caer en OpenAI.
+    # Sin Groq no hay transcripción en la nube, en vez de caer en otro proveedor.
     monkeypatch.setattr(get_settings(), "groq_api_key", "")
     assert asyncio.run(ai_settings.resolve_stt(None, uuid.uuid4())) is None
     assert diarization._text_engine(None) is None
@@ -226,7 +226,7 @@ def test_audio_only_goes_to_groq_whatever_the_campus_saved(monkeypatch):
 def test_a_campus_can_only_choose_the_language_of_the_minutes(client):
     admin = EchoTestUser(client, org_name=f"Colegio {uuid.uuid4().hex[:4]}")
     assert client.get("/api/org/ai-settings", headers=admin.headers).json() == {"minutes_language": "es"}
-    saved = client.put("/api/org/ai-settings", json={"minutes_language": "en", "stt_provider": "openai",
+    saved = client.put("/api/org/ai-settings", json={"minutes_language": "en", "stt_provider": "deepgram",
                                                      "stt_api_key": "sk-x"}, headers=admin.headers)
     assert saved.status_code == 200 and saved.json() == {"minutes_language": "en"}
     assert client.put("/api/org/ai-settings", json={"minutes_language": "xx"}, headers=admin.headers).status_code == 422
@@ -254,7 +254,7 @@ def test_if_the_engine_is_down_the_window_goes_to_the_next(monkeypatch):
             raise httpx.ConnectError("groq caído")
 
     class Up:
-        name, model = "openai", "gpt-4o-transcribe"
+        name, model = "deepgram", "nova-2"
 
         async def transcribe_chunk(self, pcm16, sample_rate, language, vocabulary=None, offset_ms=0, context=None):
             return SttResult(segments=[SttSegment("Hola.", offset_ms, offset_ms + 1000)])
@@ -263,7 +263,7 @@ def test_if_the_engine_is_down_the_window_goes_to_the_next(monkeypatch):
     result = asyncio.run(chain.transcribe_chunk(bytes(3200), 16000, "es", [], offset_ms=500))
     assert [s.text for s in result.segments] == ["Hola."]
     # El consumo se anota al que respondió.
-    assert (chain.name, chain.model) == ("openai", "gpt-4o-transcribe")
+    assert (chain.name, chain.model) == ("deepgram", "nova-2")
 
 
 def test_an_echo_device_records_like_the_web(client, monkeypatch):

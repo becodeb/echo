@@ -147,7 +147,7 @@ def test_making_the_acta_takes_the_number_and_the_instructions(client, monkeypat
     calls = []
 
     async def fake_resolve_llm(db, org_id):
-        return LLMConfig("groq", "openai/gpt-oss-120b", "x")
+        return LLMConfig("anthropic", "claude-haiku-5-5", "x")
 
     async def fake_generate(meeting_id, provider, instructions=None):
         calls.append(instructions)

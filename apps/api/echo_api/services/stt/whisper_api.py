@@ -1,19 +1,8 @@
-"""Provider STT para APIs compatibles con Whisper (OpenAI, Groq).
+"""Provider STT para Whisper servido por Groq (whisper-large-v3-turbo).
 
-El audio viaja en memoria (multipart) y no se persiste nunca.
-
-Cada familia de modelos pide cosas distintas (verificado contra la API):
-- whisper-1 / whisper-large-v3-turbo: `verbose_json`, con frases y tiempos;
-  aceptan idioma y el diccionario como prompt.
-- gpt-4o-transcribe / gpt-4o-mini-transcribe / gpt-transcribe: solo `json` o
-  `text` (con `verbose_json` la API devuelve 400). Transcriben mejor y aceptan
-  idioma y diccionario, pero devuelven el texto sin frases ni tiempos.
-- *-transcribe-diarize: `diarized_json`, con frases, tiempos y hablante. NO
-  aceptan prompt (400) ni idioma, así que el diccionario no llega.
-
-Por eso el default de OpenAI usa dos modelos: en vivo (tramos de 4 a 12 s, cortados en las pausas) el que
-mejor transcribe y respeta el diccionario, y para un archivo entero el que
-separa hablantes, que solo es consistente cuando ve todo el audio junto.
+El audio viaja en memoria (multipart) y no se persiste nunca. Se pide
+`verbose_json`: frases con tiempos y las señales de confianza; acepta idioma y
+el diccionario de la sede como prompt.
 """
 import logging
 import time
@@ -23,10 +12,6 @@ import httpx
 from .base import SttResult, SttSegment, TranscriptionProvider, pcm16_to_wav, post_with_rate_limit
 
 log = logging.getLogger("echo.stt")
-
-# Modelos que solo devuelven texto plano (`json`), sin frases ni tiempos.
-_TEXT_ONLY_PREFIXES = ("gpt-4o-transcribe", "gpt-4o-mini-transcribe", "gpt-transcribe")
-
 
 def build_prompt(vocabulary: list[str] | None, context: str | None = None) -> str | None:
     """Prompt de transcripción: términos del diccionario y lo último que se dijo."""
@@ -45,18 +30,6 @@ def _float(value) -> float | None:
         return None
 
 
-def is_diarize_model(model: str) -> bool:
-    return "diarize" in model
-
-
-def response_format_for(model: str) -> str:
-    if is_diarize_model(model):
-        return "diarized_json"
-    if model.startswith(_TEXT_ONLY_PREFIXES):
-        return "json"
-    return "verbose_json"
-
-
 class WhisperApiProvider(TranscriptionProvider):
     supports_streaming = False
 
@@ -66,7 +39,6 @@ class WhisperApiProvider(TranscriptionProvider):
         base_url: str,
         api_key: str,
         model: str,
-        file_model: str | None = None,
         temperature: float | None = None,
     ):
         self.name = name
@@ -74,12 +46,6 @@ class WhisperApiProvider(TranscriptionProvider):
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.model = model
-        # Para archivos enteros (importar una grabación) puede convenir otro.
-        self.file_model = file_model or model
-
-    @property
-    def diarizes(self) -> bool:
-        return is_diarize_model(self.model)
 
     async def _request(
         self,
@@ -90,22 +56,17 @@ class WhisperApiProvider(TranscriptionProvider):
         model: str,
         context: str | None = None,
     ) -> dict:
-        form: dict = {"model": model, "response_format": response_format_for(model)}
+        form: dict = {"model": model, "response_format": "verbose_json"}
         if self.temperature is not None:
             form["temperature"] = str(self.temperature)
-        if is_diarize_model(model):
-            # Sin prompt ni idioma: la API los rechaza. Audio de más de 30 s
-            # pide una estrategia de cortes.
-            form["chunking_strategy"] = "auto"
-        else:
-            if language and language != "auto":
-                form["language"] = language
-            # El diccionario de la sede (apellidos, programas) y lo último que
-            # se dijo van como prompt: con tramos cortos, sin ese contexto el
-            # modelo "completa" con frases inventadas.
-            prompt = build_prompt(vocabulary, context)
-            if prompt:
-                form["prompt"] = prompt
+        if language and language != "auto":
+            form["language"] = language
+        # El diccionario de la sede (apellidos, programas) y lo último que
+        # se dijo van como prompt: con tramos cortos, sin ese contexto el
+        # modelo "completa" con frases inventadas.
+        prompt = build_prompt(vocabulary, context)
+        if prompt:
+            form["prompt"] = prompt
         started = time.monotonic()
         async with httpx.AsyncClient(timeout=300) as client:
             response = await post_with_rate_limit(
@@ -148,7 +109,7 @@ class WhisperApiProvider(TranscriptionProvider):
                     )
                 )
         elif payload.get("text"):
-            # Modelos de solo texto: una frase que ocupa todo el tramo.
+            # Respuesta sin frases: una sola que ocupa todo el tramo.
             end_ms = offset_ms + (duration_ms or 0)
             result.segments.append(
                 SttSegment(text=" ".join(payload["text"].split()), start_ms=offset_ms, end_ms=end_ms)
@@ -176,6 +137,6 @@ class WhisperApiProvider(TranscriptionProvider):
         language: str | None,
         vocabulary: list[str] | None = None,
     ) -> SttResult:
-        payload = await self._request(data, filename, language, vocabulary, self.file_model)
+        payload = await self._request(data, filename, language, vocabulary, self.model)
         duration = payload.get("duration")
         return self._parse(payload, 0, int(float(duration) * 1000) if duration else None)
