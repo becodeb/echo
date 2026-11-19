@@ -75,8 +75,8 @@ LLM_LONG_PROMPT_PRICE = {
 
 # Embeddings (índice del chat), US$ por millón de tokens.
 EMBEDDING_PRICE_PER_MTOK = {
-    # Modelo local, en la CPU del servidor (services/embeddings.py).
-    "multilingual-e5-small": 0.0,
+    # El índice de búsqueda (services/embeddings.py): lo único que queda de OpenAI.
+    "text-embedding-3-small": 0.02,
 }
 
 

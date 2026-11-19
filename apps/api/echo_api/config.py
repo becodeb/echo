@@ -88,6 +88,9 @@ class Settings(BaseSettings):
     default_llm_model: str = ""
 
     # Defaults globales de providers (cada organización puede configurar el suyo)
+    # OpenAI solo para el índice de búsqueda (services/embeddings.py,
+    # text-embedding-3-small); la IA de texto es Claude.
+    openai_api_key: str = ""
     anthropic_api_key: str = ""
     groq_api_key: str = ""
     # ElevenLabs Scribe: pasada final con quién habló (services/stt/elevenlabs.py).
@@ -100,10 +103,6 @@ class Settings(BaseSettings):
     ai_gateway_api_key: str = ""
     deepseek_api_key: str = ""
     ollama_base_url: str = ""
-    # Búsqueda por significado con un modelo en el propio servidor
-    # (services/embeddings.py). Apagada de fábrica: cargado ocupa ~300 MB de RAM.
-    # Sin esto se busca por palabras, que anda siempre.
-    local_embeddings: bool = False
 
     # Mails del servidor (services/mailer.py): hoy solo el aviso a Becode de un
     # pedido de plan. Sin SMTP_HOST no se manda nada (queda en el panel).

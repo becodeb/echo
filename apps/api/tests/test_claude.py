@@ -12,7 +12,7 @@ import httpx2
 import pytest
 
 from echo_api.config import get_settings
-from echo_api.services import ai_settings, embeddings
+from echo_api.services import ai_settings
 from echo_api.services.llm import LLMError, get_llm_provider
 from echo_api.services.llm.base import (
     REASONING_TOKEN_MARGIN, AnthropicProvider, FallbackLLMProvider, _claude_messages, collect_usage, reasoning,
@@ -235,7 +235,7 @@ def test_el_servidor_usa_claude_y_un_proveedor_que_ya_no_existe_no_deja_sin_acta
         get_llm_provider("retirado", "k", "x")
 
 
-def test_el_indice_de_busqueda_es_del_servidor_o_no_hay(client, monkeypatch):
+def test_el_indice_de_busqueda_es_lo_unico_que_queda_de_openai(client, monkeypatch):
     from echo_api.db import SessionLocal
 
     async def resolve():
@@ -243,29 +243,9 @@ def test_el_indice_de_busqueda_es_del_servidor_o_no_hay(client, monkeypatch):
             return await ai_settings.resolve_embeddings(db, uuid.uuid4())
 
     monkeypatch.setattr(get_settings(), "ollama_base_url", "")
-    monkeypatch.setattr(embeddings, "local_available", lambda: True)
-    # Apagado de fábrica (ocupa RAM del servidor): se busca por palabras.
-    monkeypatch.setattr(get_settings(), "local_embeddings", False)
-    assert asyncio.run(resolve()) is None
-    monkeypatch.setattr(get_settings(), "local_embeddings", True)
+    monkeypatch.setattr(get_settings(), "openai_api_key", "sk-test")
     config = asyncio.run(resolve())
-    assert (config.provider, config.model, config.api_key) == ("local", "multilingual-e5-small", "")
-    # Sin el modelo en el servidor no se manda el texto a nadie: queda la búsqueda por palabras.
-    monkeypatch.setattr(embeddings, "local_available", lambda: False)
+    assert (config.provider, config.model) == ("openai", "text-embedding-3-small")
+    # Sin key no hay índice: se busca por palabras.
+    monkeypatch.setattr(get_settings(), "openai_api_key", "")
     assert asyncio.run(resolve()) is None
-
-
-def test_el_modelo_local_distingue_pregunta_de_frase_y_encuentra_la_que_responde():
-    if not embeddings.local_available():
-        pytest.skip("sin el modelo de embeddings en models/ (se baja en el build del Dockerfile)")
-    config = ai_settings.EmbeddingsConfig("local", embeddings.LOCAL_MODEL, "")
-    phrases = [
-        "El viaje de egresados quedó en trescientos mil pesos por alumno.",
-        "La maestra comenta que se distrae en matemática y no termina las tareas.",
-        "Se acordó mandar el boletín por mail el viernes.",
-    ]
-    stored = asyncio.run(embeddings.embed_texts(config, phrases, org_id=None))
-    assert all(len(vector) == embeddings.EMBEDDING_DIM for vector in stored)
-    [query] = asyncio.run(embeddings.embed_texts(config, ["¿cuánto sale el viaje?"], org_id=None, query=True))
-    scores = [sum(a * b for a, b in zip(query, vector)) for vector in stored]
-    assert scores.index(max(scores)) == 0

@@ -263,7 +263,7 @@ async def retrieve_context(
     seen: set[str] = set()
     if embeddings_config:
         try:
-            vectors = await embed_texts(embeddings_config, [question], org_id=org_id, query=True)
+            vectors = await embed_texts(embeddings_config, [question], org_id=org_id)
             semantic = await semantic_search_segments(
                 db, org_id, vectors[0], limit=limit, meeting_id=meeting_id, visible_ids=visible_ids
             )

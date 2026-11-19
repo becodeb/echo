@@ -15,11 +15,15 @@ import { useTitle } from "../lib/useTitle";
  *   menores de 18); el entrenamiento está desactivado en la cuenta de Becode
  *   desde el 30/9; la retención cero es solo Enterprise, así que no se promete.
  * - Anthropic (acta, resumen, tareas y chat; desde el 19/11/2026): solo recibe
- *   texto. Lo que dice abajo (su API no entrena con los datos salvo que se lo
- *   autorice; guarda entradas y salidas hasta 30 días) es lo que publica para
- *   su API comercial, pero al hacer el cambio NO se releyó en su documentación
- *   (privacy.claude.com): PENDIENTE de verificar antes de darlo por definitivo.
- *   El índice de búsqueda ya no sale a ningún proveedor.
+ *   texto. Verificado el 19/11/2026 en privacy.claude.com: por defecto no usa
+ *   los datos de la API para entrenar (solo con opt-in al Development Partner
+ *   Program, que Echo no tiene; art. 7996868) y borra entradas y salidas en 30
+ *   días, salvo lo marcado por abuso, que guarda hasta 2 años (art. 7996866).
+ *   Haiku 5.5 no es un "Covered Model" (support.claude.com, art. 15425695).
+ * - OpenAI (solo el índice de búsqueda, text-embedding-3-small): recibe frases
+ *   con los nombres ya reemplazados; la API no entrena con los datos salvo
+ *   opt-in y guarda logs de abuso hasta 30 días (developers.openai.com, "Your
+ *   data", revisado el 5/10).
  * Antes de publicarlo como definitivo conviene que lo revise un abogado.
  */
 
@@ -167,8 +171,17 @@ function Privacy() {
             what="Redacta el acta y el resumen, arma las tareas y responde lo que le preguntás a Echo."
             facts={[
               "Recibe texto, nunca audio, y con los nombres de las personas reemplazados por marcadores.",
+              "No usa lo que le mandamos para entrenar sus modelos.",
+              "Borra automáticamente lo que recibe y lo que responde dentro de los 30 días (salvo que sus controles de seguridad detecten un uso indebido).",
+            ]}
+          />
+          <Provider
+            name="OpenAI"
+            what="Arma el índice que te permite buscar en tus reuniones por lo que se dijo."
+            facts={[
+              "Recibe frases sueltas de texto, nunca audio, con los nombres reemplazados por marcadores.",
               "Su API no usa los datos para entrenar modelos, salvo que se lo autorice (Echo no lo autoriza).",
-              "Puede guardar lo que recibe y lo que responde hasta 30 días.",
+              "Puede guardar registros hasta 30 días para prevenir abusos.",
             ]}
           />
         </div>

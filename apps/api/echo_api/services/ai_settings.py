@@ -28,9 +28,10 @@ Dos matices que sorprenden:
 
 `resolve_stt` y `resolve_embeddings` no miran la organización: la
 transcripción es siempre Groq con la key de Becode (sin otro proveedor de
-respaldo; docs/plan-correcciones.md §1.2) y el índice de búsqueda se arma en
-el servidor, con un modelo local (services/embeddings.py). Lo que un colegio
-haya guardado antes en esas columnas no se usa.
+respaldo; docs/plan-correcciones.md §1.2) y el índice de búsqueda lo arma el
+servidor con OpenAI text-embedding-3-small (lo único que queda de OpenAI; el
+texto va seudonimizado). Lo que un colegio haya guardado antes en esas
+columnas no se usa.
 
 Un proveedor que Echo ya no trae (`_usable`) se saltea como si no estuviera
 configurado: una fila vieja no deja a nadie sin acta.
@@ -66,7 +67,7 @@ class SttConfig:
 
 @dataclass
 class EmbeddingsConfig:
-    provider: str  # local|ollama (o fake en los tests)
+    provider: str  # openai|ollama (o fake en los tests)
     model: str
     api_key: str
     base_url: str | None = None
@@ -156,14 +157,11 @@ async def resolve_stt(db: AsyncSession, org_id: uuid.UUID) -> SttConfig | None:
 
 
 async def resolve_embeddings(db: AsyncSession, org_id: uuid.UUID) -> EmbeddingsConfig | None:
-    """El índice de búsqueda se arma en el servidor (services/embeddings.py):
-    ningún texto sale a un tercero para esto. Sin `LOCAL_EMBEDDINGS=true` no
-    hay índice y se busca por palabras."""
-    from . import embeddings
-
+    """El índice de búsqueda: OpenAI text-embedding-3-small con la key de
+    Becode (centavos por mes). Sin key se busca solo por palabras."""
     env = get_settings()
-    if env.local_embeddings and embeddings.local_available():
-        return EmbeddingsConfig("local", embeddings.LOCAL_MODEL, "")
+    if env.openai_api_key:
+        return EmbeddingsConfig("openai", "text-embedding-3-small", env.openai_api_key)
     if env.ollama_base_url:
         return EmbeddingsConfig("ollama", "nomic-embed-text", "", base_url=env.ollama_base_url)
     return None
