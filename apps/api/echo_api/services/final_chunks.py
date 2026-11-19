@@ -138,7 +138,7 @@ SPLIT_MAX_MS = 11 * 60 * 1000
 MIN_TAIL_MS = 500
 # La muestra de cada persona del tramo anterior que va delante de cada pedazo.
 ANCHOR_MS = 5000
-ANCHOR_MIN_MS = 1500  # como VOICE_MIN_MS: quien tiene huella tiene muestra
+ANCHOR_MIN_MS = 1500  # una muestra de menos de 1,5 s no le alcanza a Scribe para reconocer la voz
 ANCHOR_PEOPLE = 6
 ANCHOR_GAP_MS = 500
 # Pedazos de la cola a la vez (aparte de los tramos del en vivo: quien tocó
@@ -645,8 +645,15 @@ async def _fresh_people(
         vector = _unit(np.asarray(mine["vector"], dtype=np.float64)) if mine else None
         match = None
         if vector is not None:
-            scored = [(float(vector @ person["vector"]), n) for n, person in enumerate(free) if person["vector"] is not None]
-            if scored and max(scored)[0] >= NEW_RAW:
+            # Sin lo común del modelo: crudas, dos voces de la misma sala
+            # siempre superaban el umbral y se mezclaban.
+            mine_part = voiceprint.speaker_part(vector)
+            scored = [
+                (float(mine_part @ voiceprint.speaker_part(person["vector"])), n)
+                for n, person in enumerate(free)
+                if person["vector"] is not None
+            ]
+            if scored and max(scored)[0] >= NEW_ALONE:
                 match = free.pop(max(scored)[1])
         elif len(unknown) == 1 and len(free) == 1:
             match = free.pop()  # una sola persona nueva y sin voz para comparar: la misma
