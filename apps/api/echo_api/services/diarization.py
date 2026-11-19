@@ -57,7 +57,7 @@ from ..models import (
     UsageEvent,
     User,
 )
-from . import final_chunks, plans, speaker_names
+from . import final_chunks, plans, speaker_names, voice_learning, voiceprint
 from .llm.base import reasoning
 from .ai_settings import get_vocabulary, resolve_stt
 from .recording import pcm_path, recordings_dir
@@ -145,9 +145,10 @@ def _pcm_array(path: Path) -> np.ndarray | None:
 
 
 async def _names(
-    meeting_id: uuid.UUID, rows: list[Row], pcm_file: Path, prints: dict[str, np.ndarray] | None = None
+    meeting_id: uuid.UUID, rows: list[Row], pcm_file: Path, prints: dict[str, np.ndarray] | None = None,
+    voices: dict | None = None,
 ) -> dict[str, Naming]:
-    return await speaker_names.resolve(meeting_id, rows, _pcm_array(pcm_file), prints)
+    return await speaker_names.resolve(meeting_id, rows, _pcm_array(pcm_file), prints, voices)
 
 
 # ── Llamadas a los proveedores ───────────────────────────────────
@@ -381,7 +382,9 @@ async def _run_final_pass(
         )
         if people is not None:
             rows, prints = people
-            await _replace_transcript(meeting_id, rows + after, await _names(meeting_id, rows, path, prints))
+            voices: dict = {}
+            names = await _names(meeting_id, rows, path, prints, voices)
+            await _replace_transcript(meeting_id, rows + after, names, voices=voices)
             return True
 
     # Sin personas (o ElevenLabs falló): texto de Groq, sin etiquetar a nadie.
@@ -772,9 +775,10 @@ async def retry_pending_people() -> int:
         # Los nombres por voz necesitan el audio: se descomprime la copia, se
         # usa y se borra junto con ella.
         pcm = audio.with_name(f"{meeting_id}.people.pcm")
+        voices: dict = {}
         try:
             await _decode_mp3(audio, pcm)
-            names = await _names(meeting_id, rows, pcm)
+            names = await _names(meeting_id, rows, pcm, voices=voices)
         except Exception as exc:  # noqa: BLE001 - sin nombres por voz, sigue igual
             log.warning("sin nombres por voz en el reintento de %s: %s", meeting_id, exc)
             names = {}
@@ -782,7 +786,7 @@ async def retry_pending_people() -> int:
             pcm.unlink(missing_ok=True)
             audio.unlink(missing_ok=True)
         after = _after_audio(await _live_rows(meeting_id), int(retry.get("total_ms") or 0))
-        if not await _replace_transcript(meeting_id, rows + after, names, only_if_unedited=True):
+        if not await _replace_transcript(meeting_id, rows + after, names, only_if_unedited=True, voices=voices):
             # Lo corrigieron a mano mientras ElevenLabs procesaba.
             await _release_hold(retry.get("hold_id"))
             await _update_meta(meeting_id, people_status="skipped", people_retry=None)
@@ -878,6 +882,12 @@ async def retry_loop(interval_seconds: int = RETRY_EVERY_SECONDS) -> None:
         except Exception:  # noqa: BLE001
             log.exception("créditos: falló la limpieza de reservas")
         try:
+            dropped = await voice_learning.drop_stale()
+            if dropped:
+                log.info("mi voz: %s voces sin nombre borradas por viejas", dropped)
+        except Exception:  # noqa: BLE001
+            log.exception("mi voz: falló la limpieza de voces sin nombre")
+        try:
             retried = await retry_pending_text()
             if retried:
                 log.info("texto: %s reuniones transcriptas en un reintento", retried)
@@ -886,9 +896,14 @@ async def retry_loop(interval_seconds: int = RETRY_EVERY_SECONDS) -> None:
 
 
 async def _replace_transcript(
-    meeting_id: uuid.UUID, final: list[Row], names: dict[str, Naming], only_if_unedited: bool = False
+    meeting_id: uuid.UUID, final: list[Row], names: dict[str, Naming], only_if_unedited: bool = False,
+    voices: dict[str, "voice_learning.VoiceNote"] | None = None,
 ) -> bool:
     """Reemplaza el transcript en vivo por el final, con sus personas.
+
+    `voices`: las voces de las que "Mi voz" puede aprender
+    (services/voice_learning.py). Las que la voz reconoció de sobra se suman
+    ya al perfil; las demás quedan unos días en la persona, por si la nombran.
 
     only_if_unedited: no reemplaza (y devuelve False) si alguien corrigió algún
     tramo. Los tramos quedan bloqueados mientras tanto, así una corrección que
@@ -930,8 +945,13 @@ async def _replace_transcript(
                 ),
                 color=SPEAKER_COLORS[len(speakers) % len(SPEAKER_COLORS)],
             )
+            note = (voices or {}).get(label)
+            if note is not None and note.learn is None:
+                speakers[label].voice_print = voiceprint.to_list(note.part)
+                speakers[label].voice_ms = note.ms
             db.add(speakers[label])
         await db.flush()
+        sure = [(speakers[label].id, note) for label, note in (voices or {}).items() if label in speakers and note.learn]
 
         for seq, (label, text, start, end) in enumerate(sorted(final, key=lambda row: row[2]), start=1):
             db.add(
@@ -949,6 +969,7 @@ async def _replace_transcript(
             )
         await db.commit()
         log.info("transcripción final: %s → %s tramos, %s personas", meeting_id, len(final), len(speakers))
+    await voice_learning.after_final_pass(meeting_id, sure)
     return True
 
 

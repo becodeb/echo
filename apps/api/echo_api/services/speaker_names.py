@@ -18,9 +18,9 @@ Después de separar a las personas (Scribe), en este orden:
 3. Lo que quede sin nombre lo intenta después la IA (diarization.name_speakers),
    con una lista cerrada de roles.
 
-Echo ya no suma huellas de las reuniones al perfil (§7.4): aprendía de lo
-que adivinaba y el perfil terminaba pareciéndose a cualquiera (27/10). Nunca
-se guardan huellas de quien no grabó su voz.
+El perfil de "Mi voz" aprende de las reuniones (§7.4) solo cuando se sabe
+con seguridad quién es: services/voice_learning.py. Hasta el 27/10 aprendía de
+lo que adivinaba y el perfil terminaba pareciéndose a cualquiera.
 """
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ from ..models import (
     User,
     UserVoiceSample,
 )
-from . import voiceprint
+from . import voice_learning, voiceprint
 from .privacy import fold
 
 log = logging.getLogger("echo.speaker_names")
@@ -64,6 +64,8 @@ class Candidate:
     name: str
     user_id: uuid.UUID | None = None
     voice: np.ndarray | None = None
+    # Tiene prendido "Mejorar el reconocimiento con mis reuniones".
+    learn: bool = False
 
 
 @dataclass
@@ -76,6 +78,10 @@ class Naming:
     accepted: bool  # True: se pone el nombre; False: sugerencia
     score: float = 1.0
     extra: dict = field(default_factory=dict)
+    # Por la voz: cuánto le ganó a la segunda opción. Y si lo dijo: si además
+    # la voz coincide (services/voice_learning.py).
+    margin: float = 0.0
+    voice_agrees: bool = False
 
     def suggestion(self) -> dict:
         out = {
@@ -138,11 +144,13 @@ def decide(
         suggest = voiceprint.SUGGEST if len(people) >= 2 else voiceprint.SUGGEST_ALONE
         for match in voiceprint.assign(scores, suggest=suggest, people=people):
             candidate = with_voice[match.candidate]
-            heard = Naming(candidate.name, candidate.user_id, "voz", False, match.score)
+            heard = Naming(candidate.name, candidate.user_id, "voz", False, match.score, margin=match.margin)
             current = out.get(match.person)
             if current is None:
                 out[match.person] = heard
-            elif current.user_id != candidate.user_id:
+            elif current.user_id == candidate.user_id:
+                current.voice_agrees = candidate.user_id is not None
+            else:
                 # Dijo una cosa y la voz dice otra: gana lo dicho, y la voz
                 # queda a la vista para que alguien lo revise.
                 current.extra = {"voice_says": candidate.name, "voice_score": match.score}
@@ -216,7 +224,7 @@ async def _candidates(db, meeting: Meeting) -> list[Candidate]:
     for user_id, name in members:
         sample = samples.get(user_id)
         voice = np.asarray(sample.embedding, dtype=np.float32) if sample is not None and sample.embedding is not None else None
-        out.append(Candidate(name or "", user_id, voice))
+        out.append(Candidate(name or "", user_id, voice, bool(voice is not None and sample.learn_from_meetings)))
     member_names = {fold(c.name) for c in out}
     for name, user_id in participants:
         if name and fold(name) not in member_names:
@@ -231,12 +239,15 @@ async def _candidates(db, meeting: Meeting) -> list[Candidate]:
 
 
 async def resolve(
-    meeting_id: uuid.UUID, rows: list[Row], pcm: np.ndarray | None, prints: dict[str, np.ndarray] | None = None
+    meeting_id: uuid.UUID, rows: list[Row], pcm: np.ndarray | None, prints: dict[str, np.ndarray] | None = None,
+    voices: dict | None = None,
 ) -> dict[str, Naming]:
     """Nombres de las personas de la reunión. Nunca corta la pasada final.
 
     `prints`: la huella de cada persona, si ya se sacó al unir los tramos
     (services/final_chunks.py); si no, se saca acá con hasta 30 s de cada una.
+    `voices`: si se pasa, se llena con las voces de las que "Mi voz" puede
+    aprender (services/voice_learning.py: `notes`).
     """
     try:
         async with SessionLocal() as db:
@@ -244,6 +255,8 @@ async def resolve(
             if meeting is None:
                 return {}
             candidates = await _candidates(db, meeting)
+            meta = meeting.meta or {}
+            minors = bool(meta.get("minors") or meta.get("minors_pending"))
         if not any(c.voice is not None for c in candidates):
             prints = {}
         elif prints is None:
@@ -252,6 +265,8 @@ async def resolve(
                 turns = [(label, start, end) for label, _, start, end in rows]
                 prints = await asyncio.to_thread(voiceprint.people_prints, pcm, turns)
         names = decide(rows, candidates, prints)
+        if voices is not None:
+            voices.update(voice_learning.notes(rows, candidates, prints, names, minors))
         if names:
             log.info("nombres de %s: %s", meeting_id,
                      {label: (n.source, n.accepted, n.score) for label, n in names.items()})

@@ -6,8 +6,10 @@ cuando quiera. Se guarda como WAV 16 kHz mono de hasta 12 s, con su huella
 
 "Mejorar el reconocimiento con mis reuniones" (§7.4) viene prendido al
 grabar (decisión de Bauti, 1/10) y se puede apagar: al apagarlo, el perfil
-vuelve a ser solo la muestra. Desde el 27/10 Echo no suma reuniones al perfil
-(aprendía de lo que adivinaba); la opción queda para olvidar lo aprendido.
+vuelve a ser solo la muestra y se borra lo aprendido. Con la opción prendida,
+el perfil suma las reuniones donde se sabe con seguridad que habló esa
+persona (services/voice_learning.py). Entre el 27/10 y el 19/11 no sumaba
+nada (antes aprendía de lo que adivinaba).
 
 Desde el 27/10 grabarla es "medio obligatorio" (pedido de Bauti): la
 invitación ya no se apaga para siempre, "Más tarde" la frena un día
@@ -25,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..db import get_db
 from ..deps import get_current_user
 from ..models import Notification, User, UserVoiceSample
-from ..services import voiceprint
+from ..services import voice_learning, voiceprint
 from ..services.speaker_names import fingerprint_sample
 from ..services.stt.base import pcm16_to_wav
 from ..services.stt.windowing import silence_threshold
@@ -176,6 +178,9 @@ async def save_my_voice(
     sample.consent_at = now
     fingerprint = await fingerprint_sample(speech)
     sample.sample_embedding = fingerprint
+    if sample.id is not None:
+        # Muestra nueva: lo aprendido con la anterior no se mezcla.
+        await voice_learning.forget_sample(db, sample)
     sample.embedding = fingerprint
     sample.embedding_model = voiceprint.MODEL_NAME if fingerprint is not None else None
     sample.learned_count = 0
@@ -205,8 +210,7 @@ async def set_learning(data: LearnIn, user: User = Depends(get_current_user), db
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Todavía no grabaste tu voz")
     sample.learn_from_meetings = data.learn_from_meetings
     if not data.learn_from_meetings:
-        sample.embedding = sample.sample_embedding
-        sample.learned_count = 0
+        await voice_learning.forget_sample(db, sample)
     await db.commit()
     await db.refresh(sample)
     return _out(sample, _snoozed(user))

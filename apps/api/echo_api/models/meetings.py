@@ -136,6 +136,12 @@ class Speaker(PKMixin, TimestampMixin, Base):
     )
     # Cómo se supo el nombre: voz | dijo | ia | manual.
     name_source: Mapped[str | None] = mapped_column(String(20))
+    # Su voz en esta reunión (sin lo común de la sala), por si alguien la
+    # nombra después y "Mi voz" puede aprender de ella. Solo si puede ser
+    # alguien que grabó su voz, y a lo sumo unos días (services/voice_learning.py).
+    voice_print: Mapped[list[float] | None] = mapped_column(Vector(256))
+    # Cuánto habló sin pisarse con otra persona (ms).
+    voice_ms: Mapped[int | None] = mapped_column(Integer)
 
     meeting: Mapped["Meeting"] = relationship(back_populates="speakers")
 

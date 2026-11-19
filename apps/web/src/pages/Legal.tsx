@@ -213,12 +213,19 @@ function Privacy() {
           <li>
             Después de cada reunión de tu organización, Echo compara la huella con la de cada persona que habló. Solo pone
             tu nombre si la coincidencia es alta; si tiene dudas, lo deja como sugerencia para confirmar. De las demás
-            personas de la reunión no se guarda ninguna huella.
+            personas de la reunión no se guarda ninguna huella, salvo lo que sigue.
           </li>
           <li>
-            <strong>Mejorar el reconocimiento con mis reuniones</strong> viene activado al grabar tu voz: cuando Echo te
-            reconoce con seguridad, suma lo aprendido a tu huella. Lo podés apagar en Mi voz, y al apagarlo se olvida lo
-            aprendido.
+            <strong>Mejorar el reconocimiento con mis reuniones</strong> viene activado al grabar tu voz: cuando se sabe
+            con seguridad que en una reunión hablabas vos (alguien lo confirmó, o tu voz coincide de sobra), Echo suma a
+            tu huella cómo sonabas ahí: una lista de números por reunión, de las últimas 9, nunca el audio. Lo podés
+            apagar en Mi voz, y al apagarlo se olvida lo aprendido. No aprende de reuniones con alumnos menores de 18.
+          </li>
+          <li>
+            Para poder aprender cuando alguien confirma quién habló después de la reunión (el audio ya se borró), Echo
+            guarda hasta 7 días esa lista de números de las personas que todavía no tienen nombre, y solo de las que
+            podrían ser alguien que grabó su voz y tiene esa opción activada. Se borra apenas se le pone nombre a la
+            persona, al borrar la reunión o a los 7 días. Con esos números no se nombra ni se busca a nadie.
           </li>
           <li>
             La muestra y la huella se guardan hasta que las borres desde Ajustes → Mi voz, y se borran también si das de
@@ -232,7 +239,8 @@ function Privacy() {
           <li><strong>El texto de las reuniones</strong> (transcripción, acta, tareas): hasta que la institución o quien la creó lo borre.</li>
           <li><strong>El audio de trabajo</strong> se borra cuando termina de procesarse la reunión. Si la transcripción completa o la separación de quién habló falló, se guarda una copia comprimida hasta 48 horas para reintentarlo, y después se borra.</li>
           <li><strong>La grabación completa</strong>, solo si se eligió grabar la reunión: va al Google Drive de quien grabó; si no tiene Drive conectado, queda para descargar 48 horas y se borra.</li>
-          <li><strong>La muestra de voz y su huella</strong>, hasta que las borres.</li>
+          <li><strong>La muestra de voz y su huella</strong> (con lo aprendido de tus reuniones), hasta que las borres.</li>
+          <li><strong>La voz, en números, de quien todavía no tiene nombre en una reunión</strong> y podría ser alguien que grabó su voz: hasta 7 días.</li>
         </ul>
       </Section>
 
