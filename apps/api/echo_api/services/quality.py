@@ -97,6 +97,11 @@ METRICS: list[dict] = [
      "help": "Cuántas quedaron sin nombre: ni Echo lo supo ni nadie se lo puso."},
     {"key": "renames", "group": "Quién habló", "label": "Nombres tocados a mano por reunión", "unit": "n", "better": "down",
      "help": "Veces que alguien puso o cambió el nombre de una persona (promedio por reunión)."},
+    {"key": "wrong_auto", "group": "Quién habló", "label": "Nombres automáticos que estaban mal", "unit": "%", "better": "down",
+     "help": "De los nombres que puso Echo (por la voz, porque lo dijeron o por la IA), cuántos corrigió una persona. "
+             "Se registra desde el 19/11/2026: antes da 0 sin serlo."},
+    {"key": "reassigns", "group": "Quién habló", "label": "Frases pasadas a otra persona por reunión", "unit": "n", "better": "down",
+     "help": "Veces que alguien movió una frase a la persona que de verdad la dijo. Se registra desde el 19/11/2026."},
     {"key": "leftover_named", "group": "Quién habló", "label": "«Persona N» escrito aunque ya tiene nombre", "unit": "%", "better": "down",
      "help": "Reuniones donde el resumen, las tareas o el acta dicen «Persona 2» y esa persona ya tiene nombre. Tendría que ser 0."},
     {"key": "leftover_any", "group": "Quién habló", "label": "«Persona N» en resumen, tareas o acta", "unit": "%", "better": "down",
@@ -224,10 +229,11 @@ WHERE m.deleted_at IS NULL AND m.status IN ('completed', 'failed')
 # lo que tiene forma de uuid (así se usa la clave primaria y nunca explota).
 _CORRECTIONS_SQL = f"""
 WITH a AS (
-    SELECT action, CASE WHEN target_id ~ {_UUID} THEN target_id::uuid END AS target
+    SELECT action, CASE WHEN target_id ~ {_UUID} THEN target_id::uuid END AS target,
+           detail->>'from_source' AS from_source
     FROM audit_logs
     WHERE created_at >= :since /*org*/
-      AND action IN ('speaker.rename', 'transcript.edit', 'minutes.regenerate')
+      AND action IN ('speaker.rename', 'transcript.edit', 'minutes.regenerate', 'transcript.reassign')
 )
 SELECT 'renames' AS kind, s.meeting_id, count(*) AS n
   FROM a JOIN speakers s ON s.id = a.target WHERE a.action = 'speaker.rename' GROUP BY 2
@@ -236,6 +242,12 @@ SELECT 'text_edits', t.meeting_id, count(*)
   FROM a JOIN transcript_segments t ON t.id = a.target WHERE a.action = 'transcript.edit' GROUP BY 2
 UNION ALL
 SELECT 'regenerations', a.target, count(*) FROM a WHERE a.action = 'minutes.regenerate' GROUP BY 2
+UNION ALL
+SELECT 'reassigns', a.target, count(*) FROM a WHERE a.action = 'transcript.reassign' GROUP BY 2
+UNION ALL
+SELECT 'wrong_auto', s.meeting_id, count(*)
+  FROM a JOIN speakers s ON s.id = a.target
+  WHERE a.action = 'speaker.rename' AND a.from_source IN ('voz', 'dijo', 'ia') GROUP BY 2
 """
 
 # Al unir dos personas, la que sobra se borra y el registro apunta a ella: ya
@@ -349,7 +361,7 @@ def meeting_fact(row: dict) -> dict:
         or row.get("generation_status") == "failed"
         or any(item != "sin_transcript" for item in skipped),
         # Lo que se suma después, de las otras consultas.
-        "renames": 0, "text_edits": 0, "regenerations": 0,
+        "renames": 0, "text_edits": 0, "regenerations": 0, "reassigns": 0, "wrong_auto": 0,
         "cost": 0.0, "changed": None, "ratings": [],
     }
 
@@ -395,6 +407,10 @@ def summarize(facts: list[dict], merges: int = 0, groq_peak: int | None = None) 
     put("manual_named", _share(sum(fact["manual"] for fact in facts), speakers), speakers)
     put("unnamed", _share(sum(fact["unnamed"] for fact in facts), speakers), speakers)
     put("renames", _mean([fact["renames"] for fact in heard]), len(heard))
+    put("reassigns", _mean([fact["reassigns"] for fact in heard]), len(heard))
+    # Los corregidos ya no cuentan como automáticos: el total es la suma.
+    guessed = sum(fact["auto"] + fact["wrong_auto"] for fact in facts)
+    put("wrong_auto", _share(sum(fact["wrong_auto"] for fact in facts), guessed), guessed)
     put("leftover_named", _share(sum(1 for fact in heard if fact["leftover_named"]), len(heard)), len(heard))
     put("leftover_any", _share(sum(1 for fact in heard if fact["leftover_any"]), len(heard)), len(heard))
 

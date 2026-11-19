@@ -197,6 +197,9 @@ async def rename_speaker(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Hablante no encontrado")
     suggested = _suggested_by_voice(speaker)
     suggested_name = (speaker.identity_suggestion or {}).get("person_name") or ""
+    # Para el medidor de calidad: si tenía un nombre puesto por Echo (voz, dijo,
+    # ia), esto lo corrige.
+    previous_source = speaker.name_source if speaker.display_name else None
     if not speaker.display_name:
         # Recién ahora tiene nombre: el resumen y las tareas dejan de decir "Persona 2".
         await put_name(db, meeting.id, speaker.label, data.display_name)
@@ -219,7 +222,8 @@ async def rename_speaker(
     # "Mi voz" aprende de quien se nombra a mano (y deshace lo que hubiera
     # aprendido de esta persona para otro).
     await voice_learning.on_named(db, meeting, speaker)
-    await audit(db, ctx.org_id, ctx.user.id, "speaker.rename", "speaker", str(speaker.id))
+    await audit(db, ctx.org_id, ctx.user.id, "speaker.rename", "speaker", str(speaker.id),
+                detail={"meeting_id": str(meeting.id), "from_source": previous_source})
     await db.commit()
     return {"id": str(speaker.id), "label": speaker.label, "display_name": speaker.display_name}
 
@@ -308,7 +312,9 @@ async def merge_speakers(
         await put_name(db, meeting.id, source.label, target.display_name or target.label)
     await voice_learning.on_merged(db, source, target)
     await db.delete(source)
-    await audit(db, ctx.org_id, ctx.user.id, "speaker.merge", "speaker", str(speaker_id))
+    # La persona unida se borra: la reunión va en el detalle (medidor de calidad).
+    await audit(db, ctx.org_id, ctx.user.id, "speaker.merge", "speaker", str(speaker_id),
+                detail={"meeting_id": str(meeting.id), "into": str(target.id)})
     await db.commit()
     return {"merged_into": str(target.id)}
 
@@ -346,6 +352,10 @@ async def reassign_segment_speaker(
         ).scalar_one_or_none()
         if not speaker:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Hablante no encontrado")
+    if segment.speaker_id != data.speaker_id:
+        # Una frase de otra persona: Echo la asignó mal (medidor de calidad).
+        await audit(db, ctx.org_id, ctx.user.id, "transcript.reassign", "meeting", str(meeting.id),
+                    detail={"segment_id": str(segment.id)})
     segment.speaker_id = data.speaker_id
     await db.commit()
     return {"ok": True}

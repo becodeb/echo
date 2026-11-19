@@ -284,3 +284,35 @@ def test_el_pulgar_se_responde_una_vez_por_persona_y_llega_al_medidor(client):
     report = _report(client, admin, org_id=owner.org_id)
     assert (_this_week(report)["thumbs"], _this_week(report)["thumbs_up"]) == (1, 100)
     assert report["thumbs_down_reasons"] == []
+
+
+def test_nombres_automaticos_corregidos_y_frases_pasadas_a_otra_persona(client):
+    """Lo que se registra desde el 19/11: si un nombre de Echo estaba mal y si
+    una frase era de otra persona."""
+    admin = _superadmin(client)
+    owner = EchoTestUser(client, name="Dora Directora", org_name=f"Colegio {uuid.uuid4().hex[:4]}")
+    meeting = _finished(client, owner, "Familia Gómez", people=3)
+    wrong = _speaker(meeting, "Persona 1", "Laura", "voz")
+    _speaker(meeting, "Persona 2", "Mamá", "ia")
+    right = _speaker(meeting, "Persona 3")
+    segment = str(uuid.uuid4())
+    _sql(
+        "INSERT INTO transcript_segments (id, meeting_id, organization_id, speaker_id, seq, start_ms, end_ms, text,"
+        " is_final, edited, created_at, updated_at)"
+        " VALUES (:id, :m, :o, :s, 1, 0, 1000, 'Hola', true, false, now(), now())",
+        id=segment, m=meeting, o=owner.org_id, s=wrong,
+    )
+    # La voz dijo "Laura" y era Dora: un nombre automático mal. Ponerle nombre a
+    # quien no tenía no cuenta como corrección de Echo.
+    assert client.patch(f"/api/meetings/{meeting}/speakers/{wrong}", json={"display_name": "Dora"},
+                        headers=owner.headers).status_code == 200
+    assert client.patch(f"/api/meetings/{meeting}/speakers/{right}", json={"display_name": "Papá"},
+                        headers=owner.headers).status_code == 200
+    moved = client.patch(f"/api/meetings/{meeting}/transcript/{segment}/speaker", json={"speaker_id": right},
+                         headers=owner.headers)
+    assert moved.status_code == 200, moved.text
+
+    values = _this_week(_report(client, admin, org_id=owner.org_id))
+    # Echo nombró a 2 (Laura por la voz, Mamá por la IA) y 1 estaba mal.
+    assert values["wrong_auto"] == 50
+    assert values["reassigns"] == 1
