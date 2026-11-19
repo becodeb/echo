@@ -10,6 +10,8 @@ import { Card, EmptyState, formatDate, formatDateTime, formatDuration } from "..
 import { EchoFace } from "../components/EchoFace";
 import { useAuth } from "../state/auth";
 import { prefetchMeeting } from "../lib/prefetch";
+import { prewarmMic, takePrewarmedMic } from "../lib/audio";
+import type { MeetingOut } from "../api/types";
 
 interface DashboardData {
   greeting_name: string;
@@ -42,6 +44,7 @@ export default function Dashboard() {
 
   return (
     <div className="mx-auto max-w-5xl px-6 py-10">
+      <QuickRecord />
       <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-ink-900">
@@ -290,5 +293,52 @@ function FirstSteps({ hasMeetings }: { hasMeetings: boolean }) {
         })}
       </ol>
     </section>
+  );
+}
+
+
+/** "Grabar ya" (pedido de Vanina Gerstner, 19/11/2026): un botón rojo que
+ *  graba con un toque. El micrófono se prende en el mismo toque, la reunión se
+ *  crea sin formulario y la pantalla de grabación arranca sola; lo demás (si
+ *  hablan alumnos, con quién fue) se completa grabando o al finalizar. */
+function QuickRecord() {
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!user?.quick_record) return null;
+
+  const record = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    // En el toque mismo: iPhone solo deja prender el micrófono así.
+    const mic = prewarmMic(localStorage.getItem("echo_pref_mic") ?? undefined);
+    try {
+      const today = new Date().toLocaleDateString("es");
+      const meeting = await api<MeetingOut>("/api/meetings", {
+        method: "POST",
+        body: JSON.stringify({ title: `Reunión ${today}`, quick: true, people: true }),
+      });
+      navigate(`/meetings/${meeting.id}/live?grabar=1`);
+    } catch (err) {
+      if (takePrewarmedMic() === mic) void mic.stop();
+      setError(err instanceof Error ? err.message : "No se pudo empezar a grabar");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mb-8">
+      <button
+        onClick={record}
+        disabled={busy}
+        className="flex w-full items-center justify-center gap-3 rounded-3xl bg-red-600 px-6 py-6 text-xl font-semibold text-white shadow-lg transition-colors hover:bg-red-700 active:bg-red-800 disabled:opacity-70"
+      >
+        <span className="h-5 w-5 rounded-full bg-white" aria-hidden />
+        {busy ? "Empezando…" : "Grabar"}
+      </button>
+      {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
+    </div>
   );
 }

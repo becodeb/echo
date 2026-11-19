@@ -85,6 +85,10 @@ class MeetingCreateIn(BaseModel):
     intersede: bool = False
     # Empezada desde la Agenda: la reunión agendada queda enlazada a esta.
     scheduled_id: uuid.UUID | None = None
+    # "Grabar ya" (users.quick_record): se crea con un toque, sin nivel ni
+    # formulario, y empieza a grabar. Si hablan alumnos se pregunta grabando o
+    # al finalizar; hasta saberlo no se manda nada a ElevenLabs.
+    quick: bool = False
 
 
 class ParticipantOut(BaseModel):
@@ -288,7 +292,16 @@ async def create_meeting(
         if group.id not in scope.groups:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "No sos parte de ese grupo")
     creatable = scope.creatable_levels
-    if data.kind == "interna":
+    if data.quick:
+        if not ctx.user.quick_record:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Grabar ya no está habilitado para tu usuario")
+        if data.kind != "familia" or data.group_id is not None:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Grabar ya crea una reunión simple")
+    if data.quick:
+        # Sin nivel: el acta sale con el formulario general de la sede (con
+        # nivel inicial salía como de Kinder) y la ven quien la creó y admins.
+        level = None
+    elif data.kind == "interna":
         # Las internas no son de un nivel: quién las ve lo decide el grupo.
         level = None
     elif data.level is not None:
@@ -319,6 +332,7 @@ async def create_meeting(
             **({"people": True} if data.people else {}),
             **({"minors": True} if data.minors else {}),
             **({"intersede": True} if data.intersede else {}),
+            **({"quick": True, "minors_pending": True} if data.quick else {}),
         },
         level=level,
         kind=data.kind,
@@ -532,6 +546,9 @@ class MeetingUpdateIn(BaseModel):
     language: str | None = None
     visibility: str | None = None
     level: str | None = None
+    # Si hablan alumnos menores (la respuesta de "Grabar ya"). "Sí" se puede
+    # marcar siempre antes de procesarla; "no", solo mientras estaba pendiente.
+    minors: bool | None = None
 
 
 @router.patch("/{meeting_id}", response_model=MeetingOut)
@@ -550,6 +567,20 @@ async def update_meeting(
         meeting.language = data.language
     if data.visibility in ("org", "private"):
         meeting.meta = {**(meeting.meta or {}), "visibility": data.visibility}
+    if data.minors is not None:
+        meta = dict(meeting.meta or {})
+        if meeting.status not in ("draft", "live", "paused"):
+            raise HTTPException(status.HTTP_409_CONFLICT, "La reunión ya se procesó")
+        if not data.minors and meta.get("minors") and not meta.get("minors_pending"):
+            raise HTTPException(status.HTTP_409_CONFLICT, "Ya se marcó que hablan alumnos")
+        meta.pop("minors_pending", None)
+        if data.minors:
+            meta["minors"] = True
+        else:
+            meta.pop("minors", None)
+        meeting.meta = meta
+        await audit(db, ctx.org_id, ctx.user.id, "meeting.minors", "meeting", str(meeting.id),
+                    detail={"minors": data.minors})
     if data.level is not None and data.level != meeting.level:
         if meeting.kind == "interna":
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Las reuniones internas no tienen nivel")

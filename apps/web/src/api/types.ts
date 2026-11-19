@@ -8,6 +8,8 @@ export interface UserOut {
   locale: string;
   /** Superadmin de la instalación: ve todas las organizaciones, no solo las suyas. */
   is_superadmin: boolean;
+  /** "Grabar ya": ve el botón rojo que graba con un toque. */
+  quick_record?: boolean;
 }
 
 export interface AdminOrgOut {
@@ -91,6 +93,9 @@ export interface MeetingOut {
     /** Se pidió separar quién habló / hablan menores (NewMeetingModal). */
     people?: boolean;
     minors?: boolean;
+    /** "Grabar ya": creada con el botón rojo; hasta contestar si hablan alumnos, nada va a ElevenLabs. */
+    quick?: boolean;
+    minors_pending?: boolean;
     /** Entre las dos sedes: el acta sale sin el formato de ninguna. */
     intersede?: boolean;
     /** pending: ElevenLabs falló y se reintenta solo (services/diarization.py). */

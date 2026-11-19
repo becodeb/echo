@@ -58,6 +58,8 @@ class UserOut(BaseModel):
     job_title: str | None
     locale: str
     is_superadmin: bool
+    # Ve el botón rojo "Grabar" en el inicio.
+    quick_record: bool = False
 
     class Config:
         from_attributes = True

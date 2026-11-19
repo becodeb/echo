@@ -1,9 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, getAccessToken, refreshAccessToken, wsUrl } from "../api/client";
 import type { LiveEvent, MeetingOut, RecordingState } from "../api/types";
-import { MicrophoneSource, SystemAudioSource, canCaptureSystemAudio, listMicrophones, type AudioSource } from "../lib/audio";
+import {
+  MicrophoneSource,
+  SystemAudioSource,
+  canCaptureSystemAudio,
+  listMicrophones,
+  takePrewarmedMic,
+  type AudioSource,
+} from "../lib/audio";
 import { BridgeSttSession, checkBridge, type BridgeHealth } from "../lib/bridge";
 import { RecordToggle } from "../components/RecordToggle";
 import { ChoiceCards, PillSwitch, SettingRow, SettingsGroup } from "../components/SettingRows";
@@ -461,7 +468,8 @@ export default function MeetingLive() {
               "Se dejó de compartir el audio de la pestaña: ya no se escucha a quienes están del otro lado. Pausá y reanudá para volver a compartirlo.",
             ),
           )
-        : new MicrophoneSource(deviceId || undefined);
+        : // "Grabar ya" ya prendió el micrófono en el toque del botón rojo.
+          (takePrewarmedMic() ?? new MicrophoneSource(deviceId || undefined));
       audioRef.current = source;
       if (deviceId) localStorage.setItem("echo_pref_mic", deviceId);
 
@@ -602,7 +610,7 @@ export default function MeetingLive() {
   };
   const finishFromNotice = () => {
     setPauseNotice(false);
-    void finish();
+    finishOrAsk();
   };
 
   /** Suma el audio de la llamada sin terminar la reunión: pausa, pide la
@@ -734,6 +742,43 @@ export default function MeetingLive() {
   useEffect(() => {
     finishRef.current = finish;
   }, [finish]);
+
+  // ── "Grabar ya" ──────────────────────────────────────────────
+  // Desde el botón rojo del inicio: arranca sola, apenas la reunión cargó y
+  // se sabe si hay motor local. Una sola vez.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (autoStarted.current || searchParams.get("grabar") !== "1") return;
+    if (!meeting || bridge === "checking") return;
+    autoStarted.current = true;
+    setSearchParams({}, { replace: true });
+    if (meeting.status === "draft") void start();
+  }, [searchParams, setSearchParams, meeting, bridge, start]);
+
+  // Hasta que conteste si hablan alumnos, nada va a ElevenLabs: se pregunta
+  // grabando (sin cortar) y, si no contestó, antes de finalizar.
+  const minorsPending = !!meeting?.meta?.minors_pending;
+  const [minorsAsk, setMinorsAsk] = useState(false);
+  const [minorsBusy, setMinorsBusy] = useState(false);
+  const answerMinors = async (minors: boolean, thenFinish = false) => {
+    if (!id) return;
+    setMinorsBusy(true);
+    try {
+      await api(`/api/meetings/${id}`, { method: "PATCH", body: JSON.stringify({ minors }) });
+      await queryClient.invalidateQueries({ queryKey: ["meeting", id] });
+      setMinorsAsk(false);
+      if (thenFinish) void finish();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo guardar la respuesta");
+    } finally {
+      setMinorsBusy(false);
+    }
+  };
+  const finishOrAsk = () => {
+    if (minorsPending) setMinorsAsk(true);
+    else void finish();
+  };
 
   // Mientras procesa, además del aviso en vivo se pregunta al servidor: si la
   // conexión se cortó justo, la pantalla se quedaba esperando para siempre.
@@ -907,6 +952,26 @@ export default function MeetingLive() {
             <svg viewBox="0 0 16 16" className="h-4 w-4" aria-hidden>
               <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
             </svg>
+          </button>
+        </div>
+      )}
+
+      {minorsPending && recording && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-amber-100 bg-amber-50 px-6 py-2.5 text-sm text-amber-800">
+          <span>¿Hablan alumnos en esta reunión?</span>
+          <button
+            onClick={() => answerMinors(false)}
+            disabled={minorsBusy}
+            className="rounded-full bg-white px-3 py-1 font-medium text-ink-800 shadow-sm hover:bg-ink-50"
+          >
+            No
+          </button>
+          <button
+            onClick={() => answerMinors(true)}
+            disabled={minorsBusy}
+            className="rounded-full bg-white px-3 py-1 font-medium text-ink-800 shadow-sm hover:bg-ink-50"
+          >
+            Sí, hablan alumnos
           </button>
         </div>
       )}
@@ -1222,7 +1287,7 @@ export default function MeetingLive() {
           <Button variant="ghost" onClick={() => setNoteModal({ kind: "note", label: "Agregar nota" })}>
             Nota
           </Button>
-          <Button variant="danger" onClick={finish}>Finalizar</Button>
+          <Button variant="danger" onClick={finishOrAsk}>Finalizar</Button>
         </footer>
       )}
 
@@ -1310,6 +1375,20 @@ export default function MeetingLive() {
           </Button>
           <Button variant="soft" onClick={finishFromNotice} className="w-full !min-h-12">
             Finalizar reunión
+          </Button>
+        </div>
+      </Modal>
+      <Modal open={minorsAsk} onClose={() => setMinorsAsk(false)} title="Antes de terminar">
+        <p className="text-sm text-ink-600">
+          ¿Hablaron alumnos en esta reunión? Si hablaron, Echo no manda sus voces a ElevenLabs y no separa quién
+          habló.
+        </p>
+        <div className="mt-6 space-y-2.5">
+          <Button onClick={() => answerMinors(false, true)} disabled={minorsBusy} className="w-full !min-h-14 text-base">
+            No, terminar
+          </Button>
+          <Button variant="soft" onClick={() => answerMinors(true, true)} disabled={minorsBusy} className="w-full !min-h-12">
+            Sí, hablaron alumnos
           </Button>
         </div>
       </Modal>

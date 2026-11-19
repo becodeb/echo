@@ -402,7 +402,8 @@ def people_requested(meeting: Meeting) -> bool:
 
 async def final_pass_for(db: AsyncSession, meeting: Meeting, duration_seconds: float) -> FinalPass:
     """Decide ElevenLabs o Groq para la pasada final de esta reunión."""
-    if minors_present(meeting):
+    if minors_present(meeting) or (meeting.meta or {}).get("minors_pending"):
+        # "Grabar ya" sin respuesta sobre alumnos: se trata como con menores.
         return FinalPass("groq", reason="minors")
     if not get_settings().elevenlabs_api_key:
         return FinalPass("groq", reason="no_provider")

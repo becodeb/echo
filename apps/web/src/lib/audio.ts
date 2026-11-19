@@ -319,3 +319,81 @@ export class SystemAudioSource implements AudioSource {
     await this.mic.stop();
   }
 }
+
+/** "Grabar ya": el micrófono se prende en el mismo toque del botón rojo (así
+ *  iPhone no lo bloquea por no venir de un toque) y guarda en memoria los pocos
+ *  segundos que tarda en crearse la reunión y abrirse la pantalla de grabación.
+ *  Esa pantalla lo toma con `takePrewarmedMic` y recibe lo guardado primero:
+ *  no se pierde el arranque de la conversación.
+ *
+ *  PRIVACY: lo guardado son frames en tránsito (unos segundos), nunca la
+ *  grabación; si nadie lo toma en 30 s, se apaga y se descarta. */
+export class PrewarmedMic implements AudioSource {
+  readonly sampleRate = TARGET_SAMPLE_RATE;
+  readonly channels = 1;
+  private inner: MicrophoneSource;
+  private buffered: Int16Array[] = [];
+  private onFrame: ((pcm16: Int16Array) => void) | null = null;
+  private onLevel: ((level: number) => void) | null = null;
+  readonly ready: Promise<void>;
+  private timer: number;
+
+  constructor(deviceId?: string) {
+    this.inner = new MicrophoneSource(deviceId);
+    this.ready = this.inner.start(
+      (frame) => {
+        if (this.onFrame) this.onFrame(frame);
+        else if (this.buffered.length < 600) this.buffered.push(frame); // ~60 s como tope
+      },
+      (level) => this.onLevel?.(level),
+    );
+    // Si el micrófono falla, el error lo ve quien lo tome (start); acá no.
+    this.ready.catch(() => {});
+    this.timer = window.setTimeout(() => {
+      if (prewarmed === this) prewarmed = null;
+      void this.stop();
+    }, 30_000);
+  }
+
+  async start(onFrame: (pcm16: Int16Array) => void, onLevel: (level: number) => void): Promise<void> {
+    window.clearTimeout(this.timer);
+    await this.ready;
+    const pending = this.buffered;
+    this.buffered = [];
+    pending.forEach(onFrame);
+    this.onFrame = onFrame;
+    this.onLevel = onLevel;
+  }
+
+  isAlive(): boolean {
+    return this.inner.isAlive();
+  }
+
+  revive(): Promise<boolean> {
+    return this.inner.revive();
+  }
+
+  async stop(): Promise<void> {
+    window.clearTimeout(this.timer);
+    this.onFrame = null;
+    this.onLevel = null;
+    this.buffered = [];
+    await this.inner.stop();
+  }
+}
+
+let prewarmed: PrewarmedMic | null = null;
+
+/** Prende el micrófono ya (llamar dentro del toque del botón). */
+export function prewarmMic(deviceId?: string): PrewarmedMic {
+  void prewarmed?.stop();
+  prewarmed = new PrewarmedMic(deviceId);
+  return prewarmed;
+}
+
+/** El micrófono prendido por "Grabar ya", si lo hay; se entrega una sola vez. */
+export function takePrewarmedMic(): PrewarmedMic | null {
+  const mic = prewarmed;
+  prewarmed = null;
+  return mic;
+}

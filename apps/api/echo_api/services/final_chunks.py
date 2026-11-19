@@ -638,6 +638,9 @@ async def _prepass_once() -> None:
             path = pcm_path(meeting.id)
             if not path.exists() or (meeting.meta or {}).get("audio_limit"):
                 continue
+            if (meeting.meta or {}).get("minors_pending"):
+                # "Grabar ya": hasta saber si hablan alumnos, nada va a ElevenLabs.
+                continue
             recorded_ms = path.stat().st_size // BYTES_PER_MS
             if recorded_ms < CHUNK_MS:
                 continue

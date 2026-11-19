@@ -13,6 +13,13 @@ const queryClient = new QueryClient({
   },
 });
 
+// PWA: el pedido de instalar llega una vez, al cargar; se guarda para el botón
+// "Instalar Echo" de /instalar (pages/Install.tsx).
+window.addEventListener("beforeinstallprompt", (event) => {
+  event.preventDefault();
+  (window as unknown as { echoInstallPrompt?: Event }).echoInstallPrompt = event;
+});
+
 // PWA: registrar service worker (solo producción)
 if ("serviceWorker" in navigator && import.meta.env.PROD) {
   window.addEventListener("load", () => {

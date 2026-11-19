@@ -9,6 +9,7 @@ import Login from "./pages/Login";
 import Register from "./pages/Register";
 import OnboardingOrg from "./pages/OnboardingOrg";
 import Dashboard from "./pages/Dashboard";
+import Install from "./pages/Install";
 import { usePageLocation } from "./pages/settings/pageLocation";
 
 const loadMeetingLive = () => import("./pages/MeetingLive");
@@ -217,6 +218,7 @@ function AppRoutes({ superadmin }: { superadmin: boolean }) {
       <Suspense fallback={<div className="h-full" />}>
         <Routes location={page}>
           <Route path="/" element={<Dashboard />} />
+          <Route path="/instalar" element={<Install />} />
           <Route path="/meetings" element={<Meetings />} />
           <Route path="/agenda" element={<Agenda />} />
           <Route path="/internal" element={<InternalMeetings />} />

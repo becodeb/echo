@@ -46,6 +46,9 @@ class User(PKMixin, TimestampMixin, SoftDeleteMixin, Base):
     # Rayas del formulario en las actas que hace ("con" / "sin"); sin dato, las
     # de la sede. Se estampa en cada acta al generarla (Mi cuenta → Mis actas).
     acta_lines: Mapped[str | None] = mapped_column(String(3))
+    # "Grabar ya": en el inicio ve un botón rojo que graba con un toque, sin
+    # armar la reunión antes (routers/meetings.py, `quick`). Se habilita a mano.
+    quick_record: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
 
     memberships: Mapped[list["OrganizationMember"]] = relationship(back_populates="user")
 
