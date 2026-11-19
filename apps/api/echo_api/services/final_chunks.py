@@ -124,8 +124,10 @@ ANCHOR_MIN_MS = 1500  # como VOICE_MIN_MS: quien tiene huella tiene muestra
 ANCHOR_PEOPLE = 6
 ANCHOR_GAP_MS = 500
 # Pedazos de la cola a la vez (aparte de los tramos del en vivo: quien tocó
-# "Finalizar" no espera detrás de un tramo de otra reunión).
-FINISH_PARALLEL = 6
+# "Finalizar" no espera detrás de un tramo de otra reunión). Cuatro es lo
+# que se probó contra ElevenLabs sin que frene ninguno; una cola de 6 minutos
+# son cuatro pedazos.
+FINISH_PARALLEL = 4
 # Un tramo que el en vivo ya está transcribiendo al finalizar se espera si le
 # falta esto o menos; si no, se corta y ese audio va con la cola.
 WAIT_IN_FLIGHT_SECONDS = 4.0

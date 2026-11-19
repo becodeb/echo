@@ -11,6 +11,7 @@ from ..deps import OrgContext, can_edit_meeting, get_meeting_or_404, get_org_con
 from ..models import OrganizationMember, SegmentRevision, Speaker, TranscriptSegment
 from ..services.audit import audit
 from ..services.privacy import fold
+from ..services.speaker_labels import put_name
 from ..services.speaker_names import VOICE_REJECTED
 
 router = APIRouter(prefix="/api/meetings/{meeting_id}", tags=["transcript"])
@@ -195,6 +196,9 @@ async def rename_speaker(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Hablante no encontrado")
     suggested = _suggested_by_voice(speaker)
     suggested_name = (speaker.identity_suggestion or {}).get("person_name") or ""
+    if not speaker.display_name:
+        # Recién ahora tiene nombre: el resumen y las tareas dejan de decir "Persona 2".
+        await put_name(db, meeting.id, speaker.label, data.display_name)
     speaker.display_name = data.display_name.strip()
     speaker.name_source = "manual"
     speaker.identity_suggestion = None
@@ -294,6 +298,9 @@ async def merge_speakers(
         .where(TranscriptSegment.meeting_id == meeting.id, TranscriptSegment.speaker_id == source.id)
         .values(speaker_id=target.id)
     )
+    if not source.display_name:
+        # Lo escrito sobre "Persona 3" pasa a ser de la persona con la que se unió.
+        await put_name(db, meeting.id, source.label, target.display_name or target.label)
     await db.delete(source)
     await audit(db, ctx.org_id, ctx.user.id, "speaker.merge", "speaker", str(speaker_id))
     await db.commit()
