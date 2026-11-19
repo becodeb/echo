@@ -71,26 +71,44 @@ CACHE_VERSION = 2
 VOICE_MS = 15000
 # El tramo que se hace al tocar "Finalizar" está en la espera: ahí, 8 s.
 VOICE_MS_FINAL = 8000
-# Menos que esto y no se saca huella: ni siquiera para las frases cortas.
-VOICE_MIN_MS = 1500
-# Las huellas se comparan "centradas": se les resta el promedio de todas las
-# de la reunión. Crudas, en las grabaciones de Northfield del 26/10 dos personas
-# distintas daban 0,89 de mediana (la sala y el celular pesan más que la voz);
-# centradas, la misma persona da 0,46 de mediana y otra −0,26
-# (bench/stitch_sim.py, 28/10).
-# Una persona del tramo es alguien nuevo si se parece así de poco al resto de
-# la persona que le tocó (centradas; crudas si hay menos de 3 huellas). Con 0
-# a veces sobra una persona; más bajo, alguien que llega cuando otro dejó de
-# hablar queda mezclado con él, que es peor (bench/stitch_sim.py, 28/10).
+# Con menos que esto no se saca huella: ni con las frases cortas alcanza.
+VOICE_MIN_MS = 800
+# Si los turnos limpios de 1 s o más no llegan a esto, se suman los más cortos
+# ("sí, claro", "no, para nada"): quien solo contesta también tiene voz.
+VOICE_ENOUGH_MS = 8000
+VOICE_SHORT_TURN_MS = 400
+# Una huella con menos audio que esto es "floja": sirve para decidir a cuál de
+# las personas de la reunión se parece, no para decir que hay una persona más.
+VOICE_SOLID_MS = 4000
+# Las huellas se comparan sin lo que tienen en común las personas de la
+# reunión (la sala, el micrófono): crudas, dos personas distintas de una misma
+# reunión dan 0,81 de mediana y la misma 0,96. Lo común es el promedio de las
+# PERSONAS (una vez cada una), no de las huellas: hasta el 19/11 era el de las
+# huellas, y si alguien hablaba en más tramos que el resto (o solo), el
+# promedio era casi su voz, sus huellas "centradas" quedaban en puro ruido y
+# cada tramo suyo salía como una persona nueva: 14 minutos de una sola voz
+# daban 4 personas (bench/stitch_sim.py, 19/11).
+# Una huella firme es alguien nuevo si se parece así de poco al resto de la
+# persona que le tocó. Entre −0,2 y 0 da lo mismo en el banco (30 casos: la
+# reunión real del 18/11 recortada de 8 maneras y 7 con 3-4 voces) y más alto
+# empieza a sobrar gente; más bajo que 0, alguien que llega cuando otro dejó
+# de hablar (da cerca de −0,1) queda mezclado con él, que es peor.
 NEW_CENTERED = 0.0
-NEW_RAW = 0.50
-# Al final, dos personas que nunca coincidieron en un tramo y se parecen así
-# (centradas) son la misma: por ejemplo, ElevenLabs partió a alguien en dos
-# dentro de un tramo y eso sumó una persona de más.
-MERGE_CENTERED = 0.50
-# Dos personas con la voz así de parecida (centradas) se revisan por lo que
-# dice cada una (services/speaker_content.py).
+# Dos personas que nunca coincidieron en un tramo y se parecen así son la
+# misma (entre 0,2 y 0,6 da lo mismo en el banco).
+MERGE_CENTERED = 0.40
+# Con una sola persona (o dos que nunca coincidieron en un tramo) no hay con
+# qué comparar dentro de la reunión: ahí se resta solo lo común del modelo
+# (services/voiceprint_mean.py). En la reunión real del 18/11, así una huella
+# contra el resto de su persona da 0,93 de mediana (mínimo 0,81) y contra la
+# otra 0,70 (hasta 0,86). Ante la duda es la misma: que sobre gente era el
+# problema, y dos que nunca hablan en los mismos 5 minutos es raro.
+NEW_ALONE = 0.70
+MERGE_ALONE = 0.85
+# Dos personas con la voz así de parecida se revisan por lo que dice cada una
+# (services/speaker_content.py).
 SIMILAR_CENTERED = -0.10
+SIMILAR_ALONE = 0.85
 ITERATIONS = 20
 
 _semaphore = asyncio.Semaphore(MAX_PARALLEL)
@@ -270,14 +288,20 @@ def chunk_voices(pcm: bytes, words: list[SttWord], limit_ms: int = VOICE_MS) -> 
 
     `words` con tiempos relativos al tramo. Turnos de al menos 1 s que no se
     pisan con otra persona; los más largos primero (menos ruido de cambios de
-    turno), hasta `limit_ms`. Una sola huella por persona por tramo.
+    turno), hasta `limit_ms`. Si con esos no hay ni 8 s, también los cortos
+    (desde 0,4 s): quien en un tramo solo dice "sí", "claro" quedaba sin
+    huella y pasaba a ser una persona aparte en cada tramo. Una sola huella
+    por persona por tramo.
     """
     samples = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype=np.int16)
     turns = [(segment.speaker, segment.start_ms, segment.end_ms) for segment in group_words(words)]
-    clean = voiceprint.clean_turns(turns)
+    clean = voiceprint.clean_turns(turns, VOICE_SHORT_TURN_MS)
     voices: dict[str, dict] = {}
     for who in dict.fromkeys(w for w, _, _ in clean):
         mine = sorted(((s, e) for w, s, e in clean if w == who), key=lambda span: span[0] - span[1])
+        long = [(s, e) for s, e in mine if e - s >= voiceprint.MIN_TURN_MS]
+        if sum(e - s for s, e in long) >= VOICE_ENOUGH_MS:
+            mine = long
         pieces, taken = [], 0
         for start, end in mine:
             if taken >= limit_ms:
@@ -374,21 +398,135 @@ def _unit(vectors: np.ndarray) -> np.ndarray:
     return vectors / (np.linalg.norm(vectors, axis=-1, keepdims=True) + 1e-9)
 
 
+def _centroid(vectors: np.ndarray, weights: np.ndarray, members: list[int]) -> np.ndarray:
+    return _unit((vectors[members] * weights[members, None]).sum(axis=0))
+
+
+def _speaker_parts(raw: np.ndarray, weights: np.ndarray, groups: list[list[int]]) -> np.ndarray:
+    """Las huellas sin lo que tienen en común las personas de la reunión.
+
+    Lo común es el promedio de las personas (`groups`), cada una una vez: no
+    depende de quién habló en más tramos. Con una sola persona no hay con
+    quién comparar y se resta solo lo común del modelo.
+    """
+    people = [group for group in groups if group]
+    if len(people) >= 2:
+        common = np.mean([_centroid(raw, weights, group) for group in people], axis=0)
+    else:
+        common = voiceprint.global_mean()
+    return _unit(raw - common)
+
+
+def _settle(raw: np.ndarray, weights: np.ndarray, by_chunk: dict[int, list[int]], groups: list[list[int]]) -> list[list[int]]:
+    """Asignar / recalcular hasta que no cambia. Cada tramo va entero, como una
+    permutación (algoritmo húngaro): nunca dos personas del mismo tramo a la misma."""
+    for _ in range(ITERATIONS):
+        vectors = _speaker_parts(raw, weights, groups)
+        centroids = [_centroid(vectors, weights, group) for group in groups]
+        assigned: list[list[int]] = [[] for _ in groups]
+        for members in by_chunk.values():
+            cost = [[-float(vectors[i] @ centroid) for centroid in centroids] for i in members]
+            for i, person in zip(members, voiceprint._hungarian(cost), strict=True):
+                assigned[person].append(i)
+        assigned = [sorted(group) for group in assigned if group]
+        if assigned == groups:
+            break
+        groups = assigned
+    return groups
+
+
+def _misfit(raw: np.ndarray, weights: np.ndarray, groups: list[list[int]]) -> int | None:
+    """La huella que menos se parece al resto de la persona que le tocó, si es
+    tan distinta que tiene que ser alguien más (sin contarse a sí misma)."""
+    vectors = _speaker_parts(raw, weights, groups)
+    below = NEW_CENTERED if len(groups) >= 2 else NEW_ALONE
+    worst, lowest = None, below
+    for group in groups:
+        for i in group:
+            others = [j for j in group if j != i]
+            if others:
+                score = float(vectors[i] @ _centroid(vectors, weights, others))
+                if score < lowest:
+                    worst, lowest = i, score
+    return worst
+
+
+def _merge(raw: np.ndarray, weights: np.ndarray, chunk_of: list[int], groups: list[list[int]]) -> list[list[int]]:
+    """Juntar a quienes nunca coincidieron en un tramo y tienen la misma voz."""
+    while len(groups) >= 2:
+        # Entre dos solas, sin lo común de ellas quedan siempre opuestas: se
+        # comparan sin lo común del modelo.
+        alone = len(groups) == 2
+        vectors = _speaker_parts(raw, weights, groups[:1] if alone else groups)
+        centroids = [_centroid(vectors, weights, group) for group in groups]
+        seen = [{chunk_of[i] for i in group} for group in groups]
+        best = None
+        for a in range(len(groups)):
+            for b in range(a + 1, len(groups)):
+                if seen[a] & seen[b]:
+                    continue
+                score = float(centroids[a] @ centroids[b])
+                if score >= (MERGE_ALONE if alone else MERGE_CENTERED) and (best is None or score > best[0]):
+                    best = (score, a, b)
+        if best is None:
+            break
+        _, a, b = best
+        groups = [group for index, group in enumerate(groups) if index not in (a, b)] + [sorted(groups[a] + groups[b])]
+    return groups
+
+
+def _people(raw: np.ndarray, weights: np.ndarray, chunk_of: list[int], solid: list[int]) -> list[list[int]]:
+    """Las personas de la reunión: qué huellas firmes son de cada una."""
+    by_chunk: dict[int, list[int]] = {}
+    for i in solid:
+        by_chunk.setdefault(chunk_of[i], []).append(i)
+    # Se arranca por el tramo donde ElevenLabs separó a más personas a la vez.
+    seed = max(by_chunk.values(), key=lambda members: (len(members), weights[members].sum()))
+    groups = [[i] for i in seed]
+    for _ in range(len(solid)):
+        groups = _settle(raw, weights, by_chunk, groups)
+        worst = _misfit(raw, weights, groups)
+        if worst is None:
+            break
+        # Quien no se parece al resto de la persona que le tocó es alguien
+        # nuevo: por ejemplo, la directora que llega cuando el papá ya no
+        # habla ocuparía el lugar del papá. De a una, y se vuelve a repartir.
+        groups = [[i for i in group if i != worst] for group in groups] + [[worst]]
+    merged = _merge(raw, weights, chunk_of, groups)
+    return merged if len(merged) == len(groups) else _settle(raw, weights, by_chunk, merged)
+
+
+def _nearest_label(words: list[SttWord], label: str, known: dict[str, str]) -> str | None:
+    """La persona (ya resuelta) que habló más cerca en el tiempo de `label`."""
+    mine = [word for word in words if word.speaker == label]
+    best, distance = None, None
+    for word in words:
+        if word.speaker in known:
+            gap = min(max(word.start_ms - own.end_ms, own.start_ms - word.end_ms, 0) for own in mine)
+            if distance is None or gap < distance:
+                best, distance = known[word.speaker], gap
+    return best
+
+
 def link_voices(chunks: list[Chunk]) -> tuple[list[dict[str, str]], dict[str, np.ndarray]]:
     """Etiqueta de cada tramo → persona de la reunión, y la huella de cada persona.
 
     ElevenLabs ya separó bien a las personas dentro de cada tramo; lo que falta
-    es saber cuál es cuál entre tramos. Por eso cada tramo se asigna entero,
-    como una permutación: sus personas van a las de la reunión con la
-    combinación que más se parece en conjunto (algoritmo húngaro), y nunca dos
-    del mismo tramo a la misma. Las personas de la reunión son tantas como el
-    máximo que ElevenLabs separó a la vez en un tramo; se arranca por ese tramo
-    y se repite asignar / recalcular hasta que no cambia. Comparar el tramo
+    es saber cuál es cuál entre tramos. Con las huellas firmes (4 s o más de
+    voz) se arman las personas: se arranca por el tramo donde hay más a la
+    vez, cada tramo se asigna entero (algoritmo húngaro: la combinación que
+    más se parece en conjunto, nunca dos del mismo tramo a la misma) y se
+    repite asignar / recalcular hasta que no cambia. Comparar el tramo
     completo resuelve dos voces parecidas que, de a una, se confunden (27/10:
-    la docente y la mamá).
+    la docente y la mamá). Alguien que no se parece a nadie es una persona
+    nueva, y al final dos personas que nunca coincidieron en un tramo y tienen
+    la misma voz se juntan.
 
-    Alguien que no se parece a nadie es una persona nueva. Al final, dos
-    personas que nunca coincidieron en un tramo y tienen la misma voz se juntan.
+    Las huellas flojas (alguien que en ese tramo dijo dos frases) van con la
+    persona a la que más se parecen, y las etiquetas sin huella (una palabra
+    suelta, o un invento de ElevenLabs) con quien habló pegado a ellas: no
+    crean personas. Hasta el 19/11 cada una era una persona nueva, y en
+    producción había reuniones con "Persona 8" de una sola palabra.
     """
     labels_of = [_order(chunk.words) for chunk in chunks]
     nodes = [
@@ -397,76 +535,53 @@ def link_voices(chunks: list[Chunk]) -> tuple[list[dict[str, str]], dict[str, np
         for label in labels_of[position]
         if label in chunk.voices
     ]
-    raw = _unit(np.array([vector for _, _, vector, _ in nodes])) if nodes else np.zeros((0, voiceprint.DIM))
-    centered = len(nodes) >= 3
-    vectors = _unit(raw - raw.mean(axis=0)) if centered else raw
-    weights = np.array([ms for *_, ms in nodes])
-    new_below = NEW_CENTERED if centered else NEW_RAW
-
-    by_chunk: dict[int, list[int]] = {}
-    for index, (position, *_) in enumerate(nodes):
-        by_chunk.setdefault(position, []).append(index)
-    person_of: dict[int, int] = {}
-    if nodes:
-        size = max(len(members) for members in by_chunk.values())
-        seed = max((c for c, m in by_chunk.items() if len(m) == size), key=lambda c: weights[by_chunk[c]].sum())
-        centroids = vectors[by_chunk[seed]].copy()
-        for _ in range(ITERATIONS):
-            assigned: dict[int, int] = {}
-            for members in by_chunk.values():
-                cost = [[-float(vectors[i] @ centroid) for centroid in centroids] for i in members]
-                for i, person in zip(members, voiceprint._hungarian(cost), strict=True):
-                    assigned[i] = person
-            if assigned == person_of:
-                break
-            person_of = assigned
-            for person in range(len(centroids)):
-                members = [i for i, p in person_of.items() if p == person]
-                if members:
-                    centroids[person] = _unit((vectors[members] * weights[members, None]).sum(axis=0))
-        # Quien no se parece al resto de la persona que le tocó (comparado sin
-        # contarse a sí mismo) es alguien nuevo: por ejemplo, la directora que
-        # llega cuando el papá ya no habla ocuparía el lugar del papá.
-        flagged = []
-        for i, person in person_of.items():
-            others = [j for j, q in person_of.items() if q == person and j != i]
-            if others:
-                rest = _unit((vectors[others] * weights[others, None]).sum(axis=0))
-                if float(vectors[i] @ rest) < new_below:
-                    flagged.append(i)
-        for i in flagged:
-            person_of[i] = len(centroids)
-            centroids = np.vstack([centroids, vectors[i]])
-
-        # Juntar a quienes nunca coincidieron en un tramo y tienen la misma voz.
-        while True:
-            groups = {p: [i for i, q in person_of.items() if q == p] for p in set(person_of.values())}
-            seen = {p: {nodes[i][0] for i in members} for p, members in groups.items()}
-            best = None
-            for a, b in ((a, b) for a in groups for b in groups if a < b and not (seen[a] & seen[b])):
-                ca = _unit((vectors[groups[a]] * weights[groups[a], None]).sum(axis=0))
-                cb = _unit((vectors[groups[b]] * weights[groups[b], None]).sum(axis=0))
-                score = float(ca @ cb)
-                if centered and score >= MERGE_CENTERED and (best is None or score > best[0]):
-                    best = (score, a, b)
-            if best is None:
-                break
-            for i, p in person_of.items():
-                if p == best[2]:
-                    person_of[i] = best[1]
-
     mappings: list[dict[str, str]] = [{} for _ in chunks]
-    for i, person in person_of.items():
-        position, label, *_ = nodes[i]
-        mappings[position][label] = f"p{person}"
-    # Sin ni 1,5 s limpios en un tramo (una frase suelta, o siempre pisado):
-    # persona aparte. No se adivina con quién va.
+    groups: list[list[int]] = []
+    raw = np.zeros((0, voiceprint.DIM))
+    weights = np.zeros(0)
+    if nodes:
+        raw = _unit(np.array([vector for _, _, vector, _ in nodes]))
+        weights = np.array([ms for *_, ms in nodes])
+        chunk_of = [position for position, *_ in nodes]
+        solid = [i for i in range(len(nodes)) if weights[i] >= VOICE_SOLID_MS]
+        if not solid:
+            # Una reunión de frases sueltas: con lo que hay.
+            solid = list(range(len(nodes)))
+        groups = _people(raw, weights, chunk_of, solid)
+        for person, group in enumerate(groups):
+            for i in group:
+                mappings[chunk_of[i]][nodes[i][1]] = f"p{person}"
+        # Las flojas: a quien más se parecen. Si esa persona ya tiene otra
+        # etiqueta en el tramo (ElevenLabs las separó), a la siguiente solo si
+        # también se le parece; si no, es un pedazo de alguien que ElevenLabs
+        # partió en dos.
+        vectors = _speaker_parts(raw, weights, groups)
+        centroids = [_centroid(vectors, weights, group) for group in groups]
+        below = NEW_CENTERED if len(groups) >= 2 else NEW_ALONE
+        loose = sorted((i for i in range(len(nodes)) if i not in set(solid)), key=lambda i: -weights[i])
+        for i in loose:
+            scores = [float(vectors[i] @ centroid) for centroid in centroids]
+            taken = set(mappings[chunk_of[i]].values())
+            person = int(np.argmax(scores))
+            free = [p for p in range(len(groups)) if f"p{p}" not in taken]
+            if f"p{person}" in taken and free:
+                other = max(free, key=lambda p: scores[p])
+                if scores[other] >= max(below, 0.0):
+                    person = other
+            mappings[chunk_of[i]][nodes[i][1]] = f"p{person}"
+    # Sin huella (ni 0,8 s limpios en el tramo): con quien habló más cerca.
     extra = 0
     for position, labels in enumerate(labels_of):
+        known = dict(mappings[position])
         for label in labels:
-            if label not in mappings[position]:
-                mappings[position][label] = f"x{extra}"
+            if label in mappings[position]:
+                continue
+            person = _nearest_label(chunks[position].words, label, known) if known else None
+            if person is None:
+                # Un tramo donde nadie tiene huella: no se adivina.
+                person = f"x{extra}"
                 extra += 1
+            mappings[position][label] = person
     # Numeración final en orden de aparición: speaker_0, speaker_1...
     order: dict[str, str] = {}
     for position, labels in enumerate(labels_of):
@@ -475,11 +590,11 @@ def link_voices(chunks: list[Chunk]) -> tuple[list[dict[str, str]], dict[str, np
             if person not in order:
                 order[person] = f"speaker_{len(order)}"
     final = [{label: order[person] for label, person in mapping.items()} for mapping in mappings]
-    # La huella de cada persona para "Mi voz": cruda (sin centrar), como las muestras.
+    # La huella de cada persona para "Mi voz": cruda, como las muestras.
     prints: dict[str, np.ndarray] = {}
-    for person in set(person_of.values()):
-        members = [i for i, p in person_of.items() if p == person]
-        prints[order[f"p{person}"]] = _unit((raw[members] * weights[members, None]).sum(axis=0)).astype(np.float32)
+    for person, group in enumerate(groups):
+        if f"p{person}" in order:
+            prints[order[f"p{person}"]] = _centroid(raw, weights, group).astype(np.float32)
     return final, prints
 
 
@@ -550,33 +665,34 @@ def stitch_words(chunks: list[Chunk], mode: str = "voice") -> tuple[list[SttWord
 
 
 def similar_voices(chunks: list[Chunk], mappings: list[dict[str, str]]) -> list[tuple[str, str, float]]:
-    """Pares de personas de la reunión con la voz parecida (centradas), del más parecido al menos.
+    """Pares de personas de la reunión con la voz parecida, del más parecido al menos.
 
     Son las que la voz puede confundir entre tramos: la docente y la mamá del
-    27/10 daban ~0,15; en la reunión clara del 26/10, dos personas distintas
-    daban −0,3 a −0,5.
+    27/10. Se comparan sin lo común de las personas de la reunión (como en
+    `link_voices`); si son solo dos, sin lo común del modelo.
     """
     nodes = [
         (mappings[position][label], np.asarray(chunk.voices[label]["vector"], dtype=np.float64),
          float(chunk.voices[label]["ms"]))
         for position, chunk in enumerate(chunks)
         for label in chunk.voices
-        if label in mappings[position]
+        if label in mappings[position] and chunk.voices[label]["ms"] >= VOICE_SOLID_MS
     ]
-    if len(nodes) < 3:
+    names = sorted({person for person, _, _ in nodes})
+    if len(names) < 2:
         return []
     raw = _unit(np.array([vector for _, vector, _ in nodes]))
-    vectors = _unit(raw - raw.mean(axis=0))
-    people: dict[str, np.ndarray] = {}
-    for (person, _, weight), vector in zip(nodes, vectors, strict=True):
-        people[person] = people.get(person, np.zeros_like(vector)) + vector * weight
-    names = sorted(people)
+    weights = np.array([ms for *_, ms in nodes])
+    groups = [[i for i, (person, _, _) in enumerate(nodes) if person == name] for name in names]
+    alone = len(names) == 2
+    vectors = _speaker_parts(raw, weights, groups[:1] if alone else groups)
+    centroids = [_centroid(vectors, weights, group) for group in groups]
     pairs = []
     for i, a in enumerate(names):
-        for b in names[i + 1:]:
-            score = float(_unit(people[a]) @ _unit(people[b]))
-            if score >= SIMILAR_CENTERED:
-                pairs.append((a, b, score))
+        for j in range(i + 1, len(names)):
+            score = float(centroids[i] @ centroids[j])
+            if score >= (SIMILAR_ALONE if alone else SIMILAR_CENTERED):
+                pairs.append((a, names[j], score))
     return sorted(pairs, key=lambda pair: -pair[2])
 
 

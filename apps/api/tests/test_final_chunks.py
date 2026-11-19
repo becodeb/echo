@@ -13,10 +13,22 @@ def _words(start: int, text: str, speaker: str, step: int = 400) -> list[SttWord
     return [SttWord(word, start + i * step, start + i * step + 300, speaker) for i, word in enumerate(text.split())]
 
 
+_ROOM = np.random.default_rng(555).normal(size=256)
+_ROOM *= 0.5 / np.linalg.norm(_ROOM)
+
+
 def _voice(seed: int, noise: float = 0.0, ms: int = 15000, rng=None) -> dict:
-    base = np.random.default_rng(seed).normal(size=256)
+    """Una huella como las reales: lo común del modelo + la sala + la persona (+ ruido del tramo).
+
+    Con estas proporciones, sin lo común del modelo dos personas distintas
+    dan ~0,65 y la misma ~0,95, como en la reunión real del 18/11.
+    """
+    person = np.random.default_rng(seed).normal(size=256)
+    person /= np.linalg.norm(person)
     if noise:
-        base = base + (rng or np.random.default_rng(seed + 1000)).normal(size=256) * noise
+        extra = (rng or np.random.default_rng(seed + 1000)).normal(size=256)
+        person = person + noise * extra / np.linalg.norm(extra)
+    base = fc.voiceprint.global_mean() + _ROOM + 0.35 * person
     return {"vector": list(base / np.linalg.norm(base)), "ms": ms}
 
 
@@ -102,16 +114,119 @@ def test_dos_personas_del_mismo_tramo_nunca_quedan_como_una():
     assert mappings[0]["speaker_1"] != mappings[0]["speaker_2"]
 
 
-def test_una_voz_distinta_es_otra_persona_y_sin_huella_no_se_adivina():
+def test_una_voz_distinta_es_otra_persona():
+    # Nunca coincidieron en un tramo: se sabe por cuánto se parecen dos
+    # personas distintas en los tramos donde sí hay dos.
     chunks = [
-        _chunk(0, 0, CHUNK_MS, _words(0, "hola qué tal", "speaker_1"), {"speaker_1": _voice(1)}),
-        _chunk(1, CHUNK_MS, 2 * CHUNK_MS, _words(CHUNK_MS + 5_000, "otra cosa", "speaker_1")
-               + _words(CHUNK_MS + 9_000, "sí", "speaker_2"),
-               {"speaker_1": _voice(2)}),
+        _chunk(0, 0, CHUNK_MS, _words(0, "hola qué tal", "speaker_1") + _words(9_000, "todo bien", "speaker_2"),
+               {"speaker_1": _voice(1, 0.3), "speaker_2": _voice(2, 0.3)}),
+        _chunk(1, CHUNK_MS, 2 * CHUNK_MS, _words(CHUNK_MS + 5_000, "otra cosa", "speaker_1"), {"speaker_1": _voice(3, 0.3)}),
+        _chunk(2, 2 * CHUNK_MS, 3 * CHUNK_MS, _words(2 * CHUNK_MS + 5_000, "sigo yo", "speaker_1"),
+               {"speaker_1": _voice(3, 0.3, rng=np.random.default_rng(8))}),
+    ]
+    mappings, prints = link_voices(chunks)
+    assert mappings[1]["speaker_1"] not in mappings[0].values()
+    assert mappings[2]["speaker_1"] == mappings[1]["speaker_1"]
+    assert len(prints) == 3
+
+
+def test_una_sola_persona_en_toda_la_reunion_es_una_sola():
+    # Hasta el 19/11, quien hablaba solo (o en más tramos que el resto) salía
+    # como una persona nueva en cada tramo: al restar el promedio de las
+    # huellas, que era casi su voz, quedaba puro ruido.
+    rng = np.random.default_rng(3)
+    chunks = [
+        _chunk(i, i * CHUNK_MS, (i + 1) * CHUNK_MS, _words(i * CHUNK_MS + 1_000, "sigo contando lo del viaje", "speaker_1"),
+               {"speaker_1": _voice(1, 0.4, rng=rng)})
+        for i in range(6)
+    ]
+    words, prints = stitch_words(chunks)
+    assert {w.speaker for w in words} == {"speaker_0"}
+    assert set(prints) == {"speaker_0"}
+
+
+def test_quien_habla_en_un_solo_tramo_no_desarma_a_quien_habla_en_todos():
+    rng = np.random.default_rng(4)
+    chunks = [
+        _chunk(i, i * CHUNK_MS, (i + 1) * CHUNK_MS,
+               _words(i * CHUNK_MS + 1_000, f"docente tramo {i}", "speaker_1")
+               + (_words(i * CHUNK_MS + 9_000, "soy la directora", "speaker_2") if i == 3 else []),
+               {"speaker_1": _voice(1, 0.4, rng=rng), **({"speaker_2": _voice(2, 0.4, rng=rng)} if i == 3 else {})})
+        for i in range(8)
+    ]
+    words, _ = stitch_words(chunks)
+    text_of = _speakers_by_text(words)
+    assert len(text_of) == 2
+    docente = next(s for s, t in text_of.items() if "docente" in t)
+    assert all(f"tramo {i}" in text_of[docente] for i in range(8))
+
+
+def test_una_etiqueta_de_una_palabra_no_es_una_persona_mas():
+    # ElevenLabs a veces inventa una etiqueta para una palabra suelta: va con
+    # quien habló pegado a ella, no como "Persona 3".
+    chunks = [
+        _chunk(0, 0, CHUNK_MS, _words(0, "buenas tardes gracias por venir", "speaker_1")
+               + _words(10_000, "mi hijo no quiere ir", "speaker_2"),
+               {"speaker_1": _voice(1, 0.3), "speaker_2": _voice(2, 0.3)}),
+        _chunk(1, CHUNK_MS, 2 * CHUNK_MS, _words(CHUNK_MS + 1_000, "vamos a hablar con la integradora", "speaker_1")
+               + _words(CHUNK_MS + 3_500, "claro", "speaker_3")
+               + _words(CHUNK_MS + 20_000, "me parece bien", "speaker_2"),
+               {"speaker_1": _voice(1, 0.3, rng=np.random.default_rng(5)), "speaker_2": _voice(2, 0.3, rng=np.random.default_rng(6))}),
+    ]
+    words, prints = stitch_words(chunks)
+    text_of = _speakers_by_text(words)
+    assert len(text_of) == 2 and len(prints) == 2
+    docente = next(s for s, t in text_of.items() if "buenas" in t)
+    assert "integradora claro" in text_of[docente]
+
+
+def test_una_huella_floja_va_con_quien_mas_se_parece_y_no_crea_una_persona():
+    # Dos frases en un tramo (menos de 4 s de voz): alcanza para saber a
+    # quién se parece, no para decir que hay alguien más.
+    rng = np.random.default_rng(9)
+    chunks = [
+        _chunk(0, 0, CHUNK_MS, _words(0, "buenas tardes", "speaker_1") + _words(10_000, "mi hijo", "speaker_2"),
+               {"speaker_1": _voice(1, 0.3, rng=rng), "speaker_2": _voice(2, 0.3, rng=rng)}),
+        _chunk(1, CHUNK_MS, 2 * CHUNK_MS, _words(CHUNK_MS + 1_000, "seguimos", "speaker_1")
+               + _words(CHUNK_MS + 9_000, "sí claro", "speaker_2"),
+               {"speaker_1": _voice(1, 0.3, rng=rng), "speaker_2": _voice(2, 0.9, ms=1800, rng=rng)}),
+        # Nadie más habla en este tramo: la floja no se parece a nadie, pero no alcanza para una persona.
+        _chunk(2, 2 * CHUNK_MS, 3 * CHUNK_MS, _words(2 * CHUNK_MS + 1_000, "ajá", "speaker_1"),
+               {"speaker_1": _voice(7, 0.9, ms=1200, rng=rng)}),
+    ]
+    mappings, prints = link_voices(chunks)
+    assert mappings[1]["speaker_2"] == mappings[0]["speaker_2"]
+    assert mappings[2]["speaker_1"] in mappings[0].values()
+    assert len(prints) == 2
+
+
+def test_sin_ninguna_huella_no_se_adivina():
+    chunks = [
+        _chunk(0, 0, CHUNK_MS, _words(0, "hola", "speaker_1") + _words(2_000, "chau", "speaker_2"), {}),
+        _chunk(1, CHUNK_MS, 2 * CHUNK_MS, _words(CHUNK_MS + 5_000, "otra", "speaker_1"), {}),
+    ]
+    mappings, prints = link_voices(chunks)
+    assert len({*mappings[0].values(), *mappings[1].values()}) == 3 and prints == {}
+
+
+def test_voces_parecidas_se_marcan_para_revisar_por_contenido():
+    rng = np.random.default_rng(11)
+
+    def twin() -> dict:  # la voz 2, corrida apenas: otra persona con la voz casi igual
+        base = np.asarray(_voice(2)["vector"]) + 0.12 * np.asarray(_voice(40)["vector"])
+        return {"vector": list(base / np.linalg.norm(base)), "ms": 15000}
+
+    chunks = [
+        _chunk(i, i * CHUNK_MS, (i + 1) * CHUNK_MS,
+               _words(i * CHUNK_MS, "a", "speaker_1") + _words(i * CHUNK_MS + 5_000, "b", "speaker_2")
+               + _words(i * CHUNK_MS + 9_000, "c", "speaker_3"),
+               {"speaker_1": _voice(1, 0.3, rng=rng), "speaker_2": _voice(2, 0.1, rng=rng), "speaker_3": twin()})
+        for i in range(3)
     ]
     mappings, _ = link_voices(chunks)
-    assert mappings[1]["speaker_1"] != mappings[0]["speaker_1"]
-    assert mappings[1]["speaker_2"] not in (mappings[0]["speaker_1"], mappings[1]["speaker_1"])
+    assert len(set(mappings[0].values())) == 3
+    pairs = fc.similar_voices(chunks, mappings)
+    assert [(a, b) for a, b, _ in pairs] == [tuple(sorted((mappings[0]["speaker_2"], mappings[0]["speaker_3"])))]
 
 
 def test_respaldo_sin_modelo_de_voz_une_por_el_solapamiento():
@@ -157,3 +272,13 @@ def test_la_huella_de_cada_persona_del_tramo(ms, monkeypatch):
     assert len(calls) == len(voices)
     assert all(v["ms"] <= fc.VOICE_MS for v in voices.values())
     assert "speaker_1" in voices
+
+
+def test_quien_solo_contesta_corto_tambien_tiene_huella(monkeypatch):
+    monkeypatch.setattr(fc.voiceprint, "embed", lambda samples: np.ones(256, dtype=np.float32) / 16)
+    # "sí claro" (0,7 s) seis veces: ningún turno de 1 s, pero 4 s de voz en total.
+    short = [w for i in range(6) for w in _words(10_000 * i, "sí claro", "speaker_2")]
+    long = [w for i in range(6) for w in _words(10_000 * i + 2_000, "esto es lo que venimos trabajando en la sala", "speaker_1")]
+    words = sorted(short + long, key=lambda w: w.start_ms)
+    voices = fc.chunk_voices(np.zeros(16000 * 70, dtype=np.int16).tobytes(), words)
+    assert voices["speaker_2"]["ms"] >= fc.VOICE_SOLID_MS

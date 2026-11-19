@@ -18,17 +18,20 @@ from echo_api.services.speaker_names import Candidate, could_have_been, decide, 
 
 
 def _unit(*values: float) -> np.ndarray:
-    vector = np.zeros(voiceprint.DIM, dtype=np.float32)
-    vector[: len(values)] = values
-    return vector / np.linalg.norm(vector)
+    """Una huella como las reales: lo común del modelo + la voz (en la dirección `values`)."""
+    voice = np.zeros(voiceprint.DIM)
+    voice[: len(values)] = values
+    vector = voiceprint.global_mean() + 0.6 * voice / np.linalg.norm(voice)
+    return (vector / np.linalg.norm(vector)).astype(np.float32)
 
 
 BAUTI, LAURA, OTHER = _unit(1, 0, 0), _unit(0, 1, 0), _unit(0, 0, 1)
 
 
 def _near(vector: np.ndarray, noise: float) -> np.ndarray:
-    mixed = vector + noise * OTHER
-    return mixed / np.linalg.norm(mixed)
+    """La misma voz con algo de otra: el parecido entre las voces baja a 1/√(1+noise²)."""
+    mixed = voiceprint.speaker_part(vector) + noise * voiceprint.speaker_part(OTHER)
+    return _unit(*mixed)
 
 
 def test_hungarian_finds_the_best_one_to_one():
@@ -58,11 +61,18 @@ def test_the_voice_only_suggests_and_nobody_twice():
 
 def test_without_margin_over_the_second_nothing_is_suggested():
     bauti = Candidate("Bautista Goñi", uuid.uuid4(), BAUTI)
-    # Coseno ~0,71: como dos personas distintas en la misma sala. Nada.
+    # Una sola persona en la reunión y parecido ~0,71: como una ajena. Nada.
     assert decide([], [bauti], {"speaker_1": _near(BAUTI, 1.0)}) == {}
     assert decide([], [bauti], {"speaker_1": OTHER}) == {}
-    # Coseno ~0,80 y nadie más parecido: "¿Puede ser Bautista?".
+    # Parecido ~0,80 y nadie más parecido: "¿Puede ser Bautista?".
     assert decide([], [bauti], {"speaker_1": _near(BAUTI, 0.75)})["speaker_1"].name == "Bautista Goñi"
+    # Una muestra que se parece a todos los de la reunión (grabada lejos del
+    # micrófono, 19/11) no es de nadie: lo común de la reunión no cuenta.
+    room = voiceprint.speaker_part(_unit(0, 0, 0, 1))
+    prints = {f"speaker_{i}": _unit(*(voiceprint.speaker_part(v) + 2 * room)) for i, v in enumerate((BAUTI, LAURA))}
+    like_the_room = Candidate("Florencia Paz", uuid.uuid4(), _unit(*room))
+    assert decide([], [like_the_room], prints) == {}
+    assert decide([], [like_the_room, bauti], prints)["speaker_0"].name == "Bautista Goñi"
     # 7/10: cuatro personas, tres muestras de gente que no estuvo, todas
     # parecidas entre 0,80 y 0,83. El uno a uno le "daba" a cada muestra
     # alguien; sin margen no se sugiere nadie.
@@ -124,7 +134,7 @@ def _diarize_with(monkeypatch, meeting_id) -> None:
     _setup(monkeypatch, "2026-09-27")
     monkeypatch.setattr(voiceprint, "available", lambda: True)
     monkeypatch.setattr(voiceprint, "people_prints", lambda pcm, turns: {
-        "speaker_1": _near(LAURA, 0.9), "speaker_2": _near(LAURA, 0.2)})
+        "speaker_1": _near(_unit(0, 0, 0, 1), 0.3), "speaker_2": _near(LAURA, 0.2)})
     # Sin huellas por tramo (una sola persona por etiqueta): "Mi voz" usa las de arriba.
     monkeypatch.setattr(diarization.final_chunks, "chunk_voices", lambda pcm, words, limit_ms=0: {})
     assert asyncio.run(diarization.diarize_meeting(meeting_id)) is True

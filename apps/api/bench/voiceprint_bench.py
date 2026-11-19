@@ -97,13 +97,14 @@ def main() -> None:
     for a, ea in enrolled.items():
         row = []
         for b, eb in meeting.items():
-            score = float(np.dot(ea, eb))
+            score = float(np.dot(voiceprint.speaker_part(ea), voiceprint.speaker_part(eb)))
             (same if person(a) == person(b) else other).append(score)
             row.append(f"{b}={score:.2f}")
         print(f"  {a}: " + "  ".join(row))
     print(f"\nmisma persona: min {min(same):.2f} · prom {np.mean(same):.2f}")
     print(f"otra persona:  max {max(other):.2f} · prom {np.mean(other):.2f}")
-    print(f"umbrales: sugiere desde {voiceprint.SUGGEST} con margen {voiceprint.MARGIN} (la voz sola no nombra)")
+    print(f"umbrales: sugiere desde {voiceprint.SUGGEST} ({voiceprint.SUGGEST_ALONE} si hay una sola persona) "
+          f"con margen {voiceprint.MARGIN} (la voz sola no nombra)")
 
 
 if __name__ == "__main__":

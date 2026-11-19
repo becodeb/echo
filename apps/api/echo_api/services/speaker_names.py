@@ -134,8 +134,9 @@ def decide(
     with_voice = [c for c in candidates if c.voice is not None]
     people = [label for label in prints]
     if with_voice and people:
-        scores = np.array([[float(np.dot(prints[p], c.voice)) for c in with_voice] for p in people])
-        for match in voiceprint.assign(scores, people=people):
+        scores = voiceprint.match_scores([prints[p] for p in people], [c.voice for c in with_voice])
+        suggest = voiceprint.SUGGEST if len(people) >= 2 else voiceprint.SUGGEST_ALONE
+        for match in voiceprint.assign(scores, suggest=suggest, people=people):
             candidate = with_voice[match.candidate]
             heard = Naming(candidate.name, candidate.user_id, "voz", False, match.score)
             current = out.get(match.person)
