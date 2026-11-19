@@ -12,7 +12,13 @@ El modelo (WeSpeaker ResNet34, ONNX, vía sherpa-onnx) corre en la CPU del
 servidor de Echo: ni la muestra ni el audio salen a terceros. Si el modelo
 no está (desarrollo sin descargarlo), todo esto se saltea sin error.
 
-Calibrado con bench/voiceprint_bench.py (docs/plan-correcciones.md §7.2).
+Las huellas nunca se comparan crudas: el modelo deja en todas un vector común
+enorme (services/voiceprint_mean.py) y la sala de cada reunión otro; el
+coseno crudo es casi todo eso y no dice quién habla. Ver `speaker_part` y
+`match_scores`.
+
+Calibrado con bench/voiceprint_bench.py (docs/plan-correcciones.md §7.2) y,
+el 19/11, con las muestras de producción (python -m echo_api.voiceprints).
 """
 from __future__ import annotations
 
@@ -39,15 +45,22 @@ MIN_PERSON_MS = 3000
 # Una muestra de Mi voz más corta que esto no se compara: la de 4,7 s de
 # producción se parecía a cualquier voz de las reuniones (27/10).
 MIN_SAMPLE_MS = 8000
-# Coseno entre la huella de "Mi voz" y la de la persona en la reunión. En
-# producción (27/10, 14 personas nombradas a mano en la capacitación): contra
-# su propia muestra, mediana 0,80 (0,68-0,89); contra la ajena que más se le
-# parece, mediana 0,85 y hasta 0,91. La sala y el micrófono pesan tanto como
-# la persona: por eso no se muestra un porcentaje ni se nombra solo.
-SUGGEST = 0.775
+# Parecido entre la huella de "Mi voz" y la de la persona en la reunión
+# (`match_scores`: sin lo común de la reunión de un lado y sin lo común del
+# modelo del otro). Crudas no servían: en producción (27/10, 14 personas
+# nombradas a mano) daban 0,80 contra la muestra propia y 0,85 contra la ajena
+# más parecida, y una muestra grabada lejos del micrófono se parecía 0,82-0,88
+# a todas las personas de tres reuniones distintas (19/11).
+# Medido el 19/11 con las grabaciones de prueba contra las 19 muestras de
+# producción: contra la propia 0,62 (y dos que no llegan: 0,24 y 0,23); contra
+# 19 ajenas, a lo sumo 0,39. Son 3 casos: por eso la voz sigue sin nombrar sola.
+SUGGEST = 0.45
+# Con una sola persona en la reunión no hay con quién compararla y solo se
+# resta lo común del modelo: ahí una ajena llegó a 0,69 y la propia dio 0,78.
+SUGGEST_ALONE = 0.75
 # Además, tiene que ganarle por esto a la segunda opción, y a la otra persona
 # de la reunión que más se parece a la misma muestra; si no, no se sugiere.
-MARGIN = 0.08
+MARGIN = 0.12
 
 _lock = threading.Lock()
 _extractor = None
@@ -112,11 +125,44 @@ def embed(samples: np.ndarray) -> np.ndarray | None:
     return vector / norm if norm > 0 else None
 
 
-def clean_turns(turns: list[tuple[str | None, int, int]]) -> list[tuple[str, int, int]]:
-    """Turnos de al menos 1 s que no se pisan con los de otra persona."""
+def global_mean() -> np.ndarray:
+    """Lo que el modelo pone igual en todas las huellas (services/voiceprint_mean.py)."""
+    from . import voiceprint_mean
+
+    if voiceprint_mean.MODEL_NAME != MODEL_NAME or len(voiceprint_mean.MEAN) != DIM:
+        return np.zeros(DIM)
+    return np.asarray(voiceprint_mean.MEAN, dtype=np.float64)
+
+
+def speaker_part(vectors: np.ndarray, common: np.ndarray | None = None) -> np.ndarray:
+    """La huella sin lo común (por defecto, lo común del modelo), normalizada.
+
+    Con esto se compara: el coseno de las huellas crudas es casi todo ese
+    vector común y no dice quién habla.
+    """
+    centered = np.asarray(vectors, dtype=np.float64) - (global_mean() if common is None else common)
+    return centered / (np.linalg.norm(centered, axis=-1, keepdims=True) + 1e-9)
+
+
+def match_scores(people: list[np.ndarray], samples: list[np.ndarray]) -> np.ndarray:
+    """Parecido de cada persona de la reunión (fila) con cada muestra de "Mi voz" (columna).
+
+    A las personas se les resta lo que tienen en común entre ellas (la sala y
+    el micrófono de la reunión; si hay una sola, lo común del modelo) y a las
+    muestras lo común del modelo: queda lo de cada voz.
+    """
+    if not people or not samples:
+        return np.zeros((len(people), len(samples)), dtype=np.float32)
+    raw = speaker_part(np.array(people, dtype=np.float64), np.zeros(DIM))  # solo normaliza
+    room = raw.mean(axis=0) if len(raw) >= 2 else None
+    return (speaker_part(raw, room) @ speaker_part(np.array(samples, dtype=np.float64)).T).astype(np.float32)
+
+
+def clean_turns(turns: list[tuple[str | None, int, int]], min_ms: int = MIN_TURN_MS) -> list[tuple[str, int, int]]:
+    """Turnos de al menos 1 s (o `min_ms`) que no se pisan con los de otra persona."""
     out = []
     for index, (who, start, end) in enumerate(turns):
-        if who is None or end - start < MIN_TURN_MS:
+        if who is None or end - start < min_ms:
             continue
         overlaps = any(
             other != who and s < end and start < e

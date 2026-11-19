@@ -2,11 +2,17 @@
 tienen con otro modelo). Se corre una vez después de desplegar §7.2:
 
     python -m echo_api.voiceprints            # calcula las que faltan
-    python -m echo_api.voiceprints --comparar # y muestra el coseno entre muestras
+    python -m echo_api.voiceprints --comparar # y muestra el parecido entre muestras
+    python -m echo_api.voiceprints --media    # lo común de todas las muestras
 
 `--comparar` sirve para calibrar con voces reales sin sacarlas del servidor:
 dos muestras de la misma persona tienen que dar bastante más que las de dos
-personas distintas (services/voiceprint.py, SUGGEST y MARGIN).
+personas distintas (services/voiceprint.py, SUGGEST y MARGIN). Se comparan
+como en las reuniones: sin lo común del modelo (`voiceprint.speaker_part`).
+
+`--media` imprime el promedio de las huellas de las muestras de 8 s o más: es
+lo que va en services/voiceprint_mean.py. Hay que recalcularlo si se cambia
+de modelo (con pocas muestras no sirve: que sean 15 o más, de gente distinta).
 """
 import asyncio
 import sys
@@ -26,7 +32,7 @@ def _pcm(wav: bytes) -> bytes:
         return reader.readframes(reader.getnframes())
 
 
-async def main(compare: bool) -> None:
+async def main(compare: bool, mean: bool = False) -> None:
     if not voiceprint.available():
         print(f"No está el modelo de huella ({voiceprint.model_path()}): nada que hacer.")
         return
@@ -46,11 +52,24 @@ async def main(compare: bool) -> None:
         await db.commit()
         print(f"{done} huellas calculadas de {len(samples)} muestras.")
         if compare:
-            ready = [(name, np.asarray(s.sample_embedding)) for s, name in samples if s.sample_embedding is not None]
+            ready = [
+                (name, voiceprint.speaker_part(np.asarray(s.sample_embedding)))
+                for s, name in samples if s.sample_embedding is not None
+            ]
             for i, (a, va) in enumerate(ready):
                 for b, vb in ready[i + 1:]:
                     print(f"{a} ↔ {b}: {float(np.dot(va, vb)):.2f}")
+        if mean:
+            vectors = np.array([
+                s.sample_embedding for s, _ in samples
+                if s.sample_embedding is not None and s.duration_ms >= voiceprint.MIN_SAMPLE_MS
+            ], dtype=np.float64)
+            if len(vectors):
+                vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
+                average = vectors.mean(axis=0)
+                print(f"{len(vectors)} muestras, norma del promedio {float(np.linalg.norm(average)):.3f}")
+                print(", ".join(f"{x:.4f}" for x in average))
 
 
 if __name__ == "__main__":
-    asyncio.run(main("--comparar" in sys.argv))
+    asyncio.run(main("--comparar" in sys.argv, "--media" in sys.argv))
