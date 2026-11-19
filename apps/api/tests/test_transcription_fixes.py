@@ -171,7 +171,7 @@ def test_live_sends_no_hint_and_drops_a_window_that_repeats_the_last_one(client,
     ).json()
     meeting_id = uuid.UUID(meeting["id"])
     # Tres tramos: habla, pausa (corte), habla, pausa, habla.
-    audio = (_tone(5.0) + _silence(1.0)) * 3
+    audio = (_tone(11.0) + _silence(1.0)) * 3
     with client.websocket_connect(f"/api/meetings/{meeting_id}/ws?token={user.token}") as websocket:
         websocket.send_text(json.dumps({"type": "hello", "role": "recorder", "sample_rate": 16000}))
         assert json.loads(websocket.receive_text())["type"] == "hello_ack"
