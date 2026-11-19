@@ -178,10 +178,10 @@ def pcm16_to_wav(pcm16: bytes, sample_rate: int, channels: int = 1) -> bytes:
 OPENAI_LIVE_MODEL = "gpt-4o-transcribe"
 OPENAI_FILE_MODEL = "gpt-4o-transcribe-diarize"
 GROQ_MODEL = "whisper-large-v3-turbo"
-SCRIBE_MODEL = "scribe_v2"
-# En prueba solo con las cuentas de Becode (superadmins, services/plans.py)
-# antes de pasar a todas las sedes. Mismos parámetros que v2.
-SCRIBE_TRIAL_MODEL = "scribe_v3"
+# Scribe v3 para todas las sedes desde el 19/11 (antes v2; se probó primero con
+# las cuentas de Becode). Mismos parámetros que v2. Las reuniones con menores
+# siguen sin ir a ElevenLabs (services/plans.py).
+SCRIBE_MODEL = "scribe_v3"
 
 
 def get_stt_provider(provider: str, api_key: str, model: str | None = None) -> TranscriptionProvider:

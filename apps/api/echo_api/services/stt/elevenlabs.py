@@ -172,7 +172,7 @@ class ElevenLabsProvider(TranscriptionProvider):
     name = "elevenlabs"
     supports_streaming = False
 
-    def __init__(self, api_key: str, model: str = "scribe_v2", diarize: bool = True, detect_entities: bool = True):
+    def __init__(self, api_key: str, model: str = "scribe_v3", diarize: bool = True, detect_entities: bool = True):
         self.api_key = api_key
         self.model = model
         self.diarize = diarize
@@ -222,7 +222,13 @@ class ElevenLabsProvider(TranscriptionProvider):
         vocabulary: list[str] | None = None,
         num_speakers: int | None = None,
     ) -> SttResult:
-        payload = await self._request(data, filename, self.form(language, vocabulary, num_speakers))
+        form = self.form(language, vocabulary, num_speakers)
+        if filename.lower().endswith(".pcm"):
+            # PCM16 mono 16 kHz tal cual (el audio de trabajo): ElevenLabs no
+            # tiene que decodificarlo y Echo no tiene que pasarlo a mp3. Para lo
+            # que se espera con la familia enfrente (la cola, final_chunks.py).
+            form["file_format"] = "pcm_s16le_16"
+        payload = await self._request(data, filename, form)
         return parse(payload)
 
     async def transcribe_chunk(
@@ -242,4 +248,7 @@ class ElevenLabsProvider(TranscriptionProvider):
 
 def _content_type(filename: str) -> str:
     extension = re.sub(r"^.*\.", "", filename.lower())
-    return {"mp3": "audio/mpeg", "m4a": "audio/mp4", "ogg": "audio/ogg", "webm": "audio/webm"}.get(extension, "audio/wav")
+    return {
+        "mp3": "audio/mpeg", "m4a": "audio/mp4", "ogg": "audio/ogg", "webm": "audio/webm",
+        "pcm": "application/octet-stream",
+    }.get(extension, "audio/wav")

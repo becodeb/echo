@@ -7,9 +7,16 @@ Antes la pasada final mandaba la reunión entera a ElevenLabs al tocar
 - Mientras se graba, cada vez que se juntan ~5 minutos nuevos de audio de
   trabajo, ese tramo se transcribe y el resultado queda en disco
   (`<reunión>.chunks/<n>.json`). Ver `prepass_loop`.
-- Al finalizar solo falta el último tramo. Los que no estén (una reunión
-  importada, un tramo que falló, el servidor se reinició) se hacen ahí, de a
-  varios a la vez.
+- Al finalizar solo falta la cola: lo grabado después del último tramo, hasta
+  6 minutos. Scribe tarda en proporción al audio (~1,8 s + 3,7 s por minuto:
+  la cola entera eran hasta 15 s de espera con la familia enfrente), así que
+  la cola se manda en pedazos de ~90 s a la vez y cada pedazo lleva adelante
+  unos segundos de cada persona del tramo anterior: con eso Scribe mismo dice
+  quién es quién y la cola sale con las mismas personas que ese tramo, sin
+  comparar voces. Ver `split_tail`.
+- Los tramos que no estén (una reunión importada, una que se paga con
+  créditos, el servidor se reinició) se hacen al finalizar, de a varios a la
+  vez.
 - Cada tramo se corta en el momento más callado de los últimos 30 s antes de
   los 5 minutos, así no se parte ninguna palabra y no hace falta repetir audio:
   ElevenLabs cobra exactamente lo que duró la reunión.
@@ -93,8 +100,46 @@ MERGE_CENTERED = 0.50
 SIMILAR_CENTERED = -0.10
 ITERATIONS = 20
 
+# ── La cola, al tocar "Finalizar" ────────────────────────────────
+# Cuánto tarda Scribe según el audio (scribe_v3, 19/11, bench/finish_bench.py):
+# 1 min 4,0 s · 2 min 6,5 s · 5 min 12,8 s. De ahí los pedazos de 90 s.
+SCRIBE_BASE_SECONDS = 1.8
+SCRIBE_SECONDS_PER_MINUTE = 3.75
+PIECE_MS = 90 * 1000
+# El corte entre dos pedazos se busca hasta 10 s antes o después, en el silencio.
+PIECE_SEARCH_MS = 10 * 1000
+# Sin ningún tramo hecho, una reunión de hasta 2 minutos va de una sola vez.
+SINGLE_MS = 2 * 60 * 1000
+# El primer tramo se adelanta: a los 75 s (corte en el silencio de los 15 s
+# anteriores) ya hay uno hecho, con las personas que la cola va a necesitar.
+EARLY_MS = 75 * 1000
+EARLY_SEARCH_MS = 15 * 1000
+# Más que esto sin transcribir (importada, con créditos): tramos de 5 minutos
+# como siempre; no es la cola de una reunión que se venía transcribiendo.
+SPLIT_MAX_MS = 11 * 60 * 1000
+MIN_TAIL_MS = 500
+# La muestra de cada persona del tramo anterior que va delante de cada pedazo.
+ANCHOR_MS = 5000
+ANCHOR_MIN_MS = 1500  # como VOICE_MIN_MS: quien tiene huella tiene muestra
+ANCHOR_PEOPLE = 6
+ANCHOR_GAP_MS = 500
+# Pedazos de la cola a la vez (aparte de los tramos del en vivo: quien tocó
+# "Finalizar" no espera detrás de un tramo de otra reunión).
+FINISH_PARALLEL = 6
+# Un tramo que el en vivo ya está transcribiendo al finalizar se espera si le
+# falta esto o menos; si no, se corta y ese audio va con la cola.
+WAIT_IN_FLIGHT_SECONDS = 4.0
+
 _semaphore = asyncio.Semaphore(MAX_PARALLEL)
+_finish_semaphore = asyncio.Semaphore(FINISH_PARALLEL)
 _voice_semaphore = asyncio.Semaphore(1)
+# Reunión → (tarea, cuándo arrancó, ms de audio) del tramo que el en vivo está transcribiendo.
+_in_flight: dict[uuid.UUID, tuple[asyncio.Task, float, int]] = {}
+
+
+def scribe_seconds(audio_ms: int) -> float:
+    """Cuánto tarda Scribe con `audio_ms` de audio (estimado)."""
+    return SCRIBE_BASE_SECONDS + SCRIBE_SECONDS_PER_MINUTE * audio_ms / 60000
 
 
 def chunks_dir(meeting_id: uuid.UUID) -> Path:
@@ -148,15 +193,37 @@ def _save_plan(meeting_id: uuid.UUID, plan: dict) -> None:
     temp.replace(_plan_path(meeting_id))
 
 
-def extend_plan(meeting_id: uuid.UUID, path: Path, recorded_ms: int, final: bool) -> dict:
+def extend_plan(meeting_id: uuid.UUID, path: Path, recorded_ms: int, final: bool, early: bool = False) -> dict:
     """Agrega los cortes que ya se pueden decidir con `recorded_ms` de audio.
 
     Mientras se graba, un corte apenas hay 5 minutos nuevos. Al finalizar, el
     resto se corta igual pero el último tramo puede tener hasta 6 minutos.
+
+    `early` (mientras se graba, con personas): el primer tramo se adelanta a
+    los ~75 s, para que una reunión corta no llegue a "Finalizar" sin nada
+    hecho. Es provisorio (`plan["early"]`): cuando se juntan los primeros 5
+    minutos, `plan["grow_to"]` dice hasta dónde crece (`grow_first`) y los
+    tramos quedan como siempre: 0-5, 5-10...
     """
     plan = load_plan(meeting_id)
     cuts: list[int] = plan["cuts"]
     changed = False
+    if early and not final and not cuts and plan["mode"] == "voice" and EARLY_MS <= recorded_ms < CHUNK_MS:
+        search = EARLY_MS - EARLY_SEARCH_MS
+        cuts.append(quiet_point(_read_pcm(path, search, EARLY_MS), search))
+        plan["early"] = True
+        changed = True
+    if plan.get("early"):
+        # El primer tramo de verdad todavía no está: su corte se decide igual
+        # que siempre, pero queda aparte hasta que el provisorio crezca.
+        if not final and "grow_to" not in plan and recorded_ms >= CHUNK_MS:
+            search = CHUNK_MS - CUT_SEARCH_MS
+            plan["grow_to"] = quiet_point(_read_pcm(path, search, CHUNK_MS), search)
+            changed = True
+        if not final:
+            if changed:
+                _save_plan(meeting_id, plan)
+            return plan
     while True:
         start = cuts[-1] if cuts else 0
         remaining = recorded_ms - start
@@ -306,14 +373,17 @@ async def transcribe(
     vocabulary: list[str],
     with_voices: bool = False,
     voice_ms: int = VOICE_MS,
+    semaphore: asyncio.Semaphore | None = None,
 ) -> Chunk:
     """Transcribe un tramo y lo guarda. `engine`: el proveedor de STT ya armado."""
     start, end = span
-    async with _semaphore:
+    async with semaphore or _semaphore:
         pcm = _read_pcm(path, start, end)
         began = time.monotonic()
         if provider == "elevenlabs":
-            result: SttResult = await engine.transcribe_file(await _mp3(pcm), f"tramo-{index}.mp3", language, vocabulary)
+            result: SttResult = await engine.transcribe_file(
+                await _mp3(pcm), f"tramo-{index}-{start}-{end}.mp3", language, vocabulary
+            )
         else:
             result = await engine.transcribe_file(pcm16_to_wav(pcm, SAMPLE_RATE), f"tramo-{index}.wav", language, vocabulary)
         log.info("tramo %s de %s (%d-%d s): %.1f s", index, meeting_id, start // 1000, end // 1000, time.monotonic() - began)
@@ -341,6 +411,15 @@ async def all_chunks(
     meeting_id: uuid.UUID, path: Path, total_ms: int, provider: str, engine, language: str | None, vocabulary: list[str]
 ) -> tuple[list[Chunk], str]:
     """Todos los tramos de la reunión (los guardados en el en vivo y el resto, ahora en paralelo) y el modo."""
+    if provider == "elevenlabs" and load_plan(meeting_id)["mode"] == "voice":
+        await _settle_in_flight(meeting_id)
+        try:
+            chunks = await _with_split_tail(meeting_id, path, total_ms, engine, language, vocabulary)
+        except Exception as exc:  # noqa: BLE001 - respaldo: la cola entera, como antes
+            log.warning("la cola en pedazos falló en %s, va entera: %s", meeting_id, exc)
+            chunks = None
+        if chunks is not None:
+            return chunks, "voice"
     plan = extend_plan(meeting_id, path, total_ms, final=True)
     with_voices = plan["mode"] == "voice"
     chunks: dict[int, Chunk] = {}
@@ -361,6 +440,260 @@ async def all_chunks(
     for chunk in results:
         chunks[chunk.index] = chunk
     return [chunks[index] for index in sorted(chunks)], plan["mode"]
+
+
+# ── La cola en pedazos ───────────────────────────────────────────
+
+
+async def _settle_in_flight(meeting_id: uuid.UUID) -> None:
+    """El tramo de esta reunión que el en vivo está transcribiendo justo ahora.
+
+    Si le falta poco se espera (queda guardado y la cola es más corta). Si
+    recién arrancó, se corta: esperarlo son hasta 13 s, y ese audio va con la
+    cola, en pedazos.
+    """
+    entry = _in_flight.get(meeting_id)
+    if entry is None:
+        return
+    task, began, audio_ms = entry
+    if task.done():
+        return
+    remaining = scribe_seconds(audio_ms) - (time.monotonic() - began)
+    if remaining <= WAIT_IN_FLIGHT_SECONDS:
+        await asyncio.wait({task}, timeout=max(remaining, 0) + 2)
+    if not task.done():
+        task.cancel()
+        await asyncio.wait({task}, timeout=1)
+        log.info("tramo en curso de %s cortado al finalizar (le faltaban %.0f s)", meeting_id, remaining)
+
+
+def piece_spans(path: Path, start: int, end: int) -> list[tuple[int, int]]:
+    """[start, end) en pedazos parejos de hasta ~90 s, cortados en el silencio."""
+    count = max(1, -(-(end - start) // PIECE_MS))
+    bounds = [start]
+    for number in range(1, count):
+        target = start + (end - start) * number // count
+        low = max(bounds[-1] + 1000, target - PIECE_SEARCH_MS)
+        high = min(end - 1000, target + PIECE_SEARCH_MS)
+        if high <= low:
+            continue
+        bounds.append(quiet_point(_read_pcm(path, low, high), low))
+    return list(zip(bounds, bounds[1:] + [end], strict=True))
+
+
+def anchors(path: Path, chunk: Chunk) -> list[tuple[str, bytes]]:
+    """De cada persona del tramo, unos segundos de su turno limpio más largo.
+
+    Van delante de cada pedazo de la cola: Scribe los oye, les pone una
+    etiqueta, y lo que siga con esa etiqueta es esa persona. Las que más
+    hablaron primero; como mucho `ANCHOR_PEOPLE`.
+    """
+    turns = [(segment.speaker, segment.start_ms, segment.end_ms) for segment in group_words(chunk.words)]
+    clean = voiceprint.clean_turns(turns)
+    spoken: Counter = Counter()
+    for who, start, end in turns:
+        if who:
+            spoken[who] += end - start
+    out = []
+    for who, _ in spoken.most_common():
+        mine = [(start, end) for person, start, end in clean if person == who]
+        if not mine:
+            continue
+        start, end = max(mine, key=lambda span: span[1] - span[0])
+        if end - start < ANCHOR_MIN_MS:
+            continue
+        out.append((who, _read_pcm(path, max(chunk.start_ms, start - 100), min(end + 100, start + ANCHOR_MS))))
+        if len(out) >= ANCHOR_PEOPLE:
+            break
+    return out
+
+
+async def _anchored(
+    path: Path, span: tuple[int, int], samples: list[tuple[str, bytes]], engine, language: str | None,
+    vocabulary: list[str], waiting: bool = True,
+) -> tuple[list[SttWord], list[SttEntity], dict[str, str]]:
+    """Un pedazo de la cola con las muestras adelante.
+
+    Devuelve sus palabras (con los tiempos de la reunión y la etiqueta que les
+    puso Scribe), las entidades y etiqueta de Scribe → persona del tramo anterior.
+    `waiting`: hay alguien esperando (se tocó "Finalizar").
+    """
+    start, end = span
+    gap = bytes(ANCHOR_GAP_MS * BYTES_PER_MS)
+    prefix = b""
+    marks: list[tuple[str, int, int]] = []
+    for label, audio in samples:
+        begin = len(prefix) // BYTES_PER_MS
+        prefix += audio + gap
+        marks.append((label, begin, len(prefix) // BYTES_PER_MS - ANCHOR_GAP_MS // 2))
+    prefix_ms = len(prefix) // BYTES_PER_MS
+    pcm = prefix + _read_pcm(path, start, end)
+    async with _finish_semaphore if waiting else _semaphore:
+        began = time.monotonic()
+        name = f"cola-{prefix_ms}-{start}-{end}"
+        if waiting:
+            # En PCM, como está: son ~3 MB por pedazo y se ahorra el mp3 (con
+            # cuatro ffmpeg a la vez, ~1 s cada uno en las 2 vCPU del servidor).
+            result: SttResult = await engine.transcribe_file(pcm, f"{name}.pcm", language, vocabulary)
+        else:
+            result = await engine.transcribe_file(await _mp3(pcm), f"{name}.mp3", language, vocabulary)
+        log.info("pedazo con muestras (%d-%d s): %.1f s", start // 1000, end // 1000, time.monotonic() - began)
+    # Cuánto de cada muestra quedó con cada etiqueta de Scribe.
+    votes: Counter = Counter()
+    words: list[SttWord] = []
+    for word in result.words:
+        middle = (word.start_ms + word.end_ms) // 2
+        if middle >= prefix_ms - ANCHOR_GAP_MS // 2:
+            words.append(replace(
+                word, start_ms=max(word.start_ms - prefix_ms, 0) + start, end_ms=max(word.end_ms - prefix_ms, 0) + start
+            ))
+            continue
+        for label, begin, finish in marks:
+            if word.speaker and begin <= middle < finish:
+                votes[(word.speaker, label)] += max(word.end_ms - word.start_ms, 1)
+    # De a una: cada muestra a la etiqueta que más se la quedó, y ninguna
+    # etiqueta para dos personas.
+    known: dict[str, str] = {}
+    for (raw, label), _ in votes.most_common():
+        if raw not in known and label not in known.values():
+            known[raw] = label
+    return words, list(result.entities), known
+
+
+async def split_tail(
+    path: Path, previous: Chunk, span: tuple[int, int], samples: list[tuple[str, bytes]], engine,
+    language: str | None, vocabulary: list[str], waiting: bool = True,
+) -> Chunk:
+    """El tramo anterior con la cola agregada: un solo tramo, con las mismas personas.
+
+    Alguien que no hablaba en el tramo anterior (llegó en los últimos minutos)
+    no tiene muestra: es una persona nueva del tramo, y entre pedazos se la
+    reconoce por la voz.
+
+    `waiting=False` (mientras se graba, `grow_first`): de una sola vez, que
+    nadie espera y cada pedazo paga sus muestras.
+    """
+    pieces = piece_spans(path, *span) if waiting else [span]
+    began = time.monotonic()
+    results = await asyncio.gather(
+        *(_anchored(path, piece, samples, engine, language, vocabulary, waiting) for piece in pieces)
+    )
+    log.info(
+        "cola (%d-%d s) en %d pedazos con %d muestras: %.1f s",
+        span[0] // 1000, span[1] // 1000, len(pieces), len(samples), time.monotonic() - began,
+    )
+    words = list(previous.words)
+    found = list(previous.entities)
+    fresh: list[dict] = []
+    for piece, (piece_words, piece_entities, known) in zip(pieces, results, strict=True):
+        unknown = [label for label in _order(piece_words) if label not in known]
+        if unknown:
+            known = {**known, **await _fresh_people(path, piece, piece_words, unknown, fresh)}
+        words += [replace(word, speaker=known.get(word.speaker) if word.speaker else None) for word in piece_words]
+        found += piece_entities
+    # Quien en el tramo anterior dijo tan poco que no hay muestra ("claro, qué
+    # bueno") y la única persona nueva de la cola: la misma. Si no, una
+    # reunión corta de dos personas salía con tres.
+    sampled = {label for label, _ in samples}
+    orphans = {label for label in _order(previous.words) if label not in sampled}
+    if orphans and len(fresh) == 1:
+        words = [replace(word, speaker=fresh[0]["label"]) if word.speaker in orphans else word for word in words]
+    voices = dict(previous.voices)
+    for person in fresh:
+        if person["vector"] is not None:
+            voices[person["label"]] = {"vector": [round(float(x), 5) for x in person["vector"]], "ms": person["ms"]}
+    return replace(previous, end_ms=span[1], words=words, entities=found, voices=voices)
+
+
+async def _fresh_people(
+    path: Path, piece: tuple[int, int], words: list[SttWord], unknown: list[str], fresh: list[dict]
+) -> dict[str, str]:
+    """Etiquetas de un pedazo sin muestra → persona nueva de la cola (la misma entre pedazos, por la voz)."""
+    relative = [replace(word, start_ms=word.start_ms - piece[0], end_ms=word.end_ms - piece[0]) for word in words]
+    async with _voice_semaphore:
+        prints = await asyncio.to_thread(chunk_voices, _read_pcm(path, *piece), relative, VOICE_MS_FINAL)
+    out: dict[str, str] = {}
+    free = list(fresh)
+    for label in unknown:
+        mine = prints.get(label)
+        vector = _unit(np.asarray(mine["vector"], dtype=np.float64)) if mine else None
+        match = None
+        if vector is not None:
+            scored = [(float(vector @ person["vector"]), n) for n, person in enumerate(free) if person["vector"] is not None]
+            if scored and max(scored)[0] >= NEW_RAW:
+                match = free.pop(max(scored)[1])
+        elif len(unknown) == 1 and len(free) == 1:
+            match = free.pop()  # una sola persona nueva y sin voz para comparar: la misma
+        if match is None:
+            match = {"label": f"cola_{len(fresh) + 1}", "vector": vector, "ms": mine["ms"] if mine else 0}
+            fresh.append(match)
+        out[label] = match["label"]
+    return out
+
+
+async def _with_split_tail(
+    meeting_id: uuid.UUID, path: Path, total_ms: int, engine, language: str | None, vocabulary: list[str]
+) -> list[Chunk] | None:
+    """Los tramos del en vivo + la cola en pedazos. None = no aplica (va como siempre)."""
+    plan = load_plan(meeting_id)
+    done: list[Chunk] = []
+    for index, span in enumerate(spans(plan, total_ms)[:-1]):
+        hit = cached(meeting_id, index, *span, "elevenlabs", language)
+        if hit is None or (hit.words and not hit.voices):
+            break
+        done.append(hit)
+    start = done[-1].end_ms if done else 0
+    if total_ms - start > SPLIT_MAX_MS:
+        return None
+    if not done:
+        if total_ms <= SINGLE_MS:
+            return None
+        # Reunión corta, sin ningún tramo todavía: el primer pedazo solo, y el
+        # resto a la vez con las personas de ese.
+        first = piece_spans(path, 0, total_ms)[0]
+        done = [await transcribe(
+            meeting_id, path, 0, first, "elevenlabs", engine, language, vocabulary, True, VOICE_MS_FINAL,
+            _finish_semaphore,
+        )]
+        start = first[1]
+    log.info("pasada por tramos de %s: %d listos, cola de %d s", meeting_id, len(done), (total_ms - start) // 1000)
+    if total_ms - start < MIN_TAIL_MS:
+        return done
+    samples = anchors(path, done[-1])
+    if not samples:
+        return None
+    return done[:-1] + [await split_tail(path, done[-1], (start, total_ms), samples, engine, language, vocabulary)]
+
+
+async def grow_first(meeting_id: uuid.UUID, path: Path, engine, language: str | None, vocabulary: list[str]) -> None:
+    """El primer tramo provisorio (0-75 s) crece hasta su corte de los 5 minutos.
+
+    Lo que sigue al provisorio va en un solo pedido con las muestras de sus
+    personas adelante, así que el tramo 0 queda como siempre (0-5 min, cada
+    persona con una sola etiqueta) sin pagar dos veces los primeros 75 s. Si
+    el provisorio no sirve de muestra (nadie habló 2 s seguidos), el tramo se
+    hace entero, como siempre (y esos 75 s se pagan dos veces).
+    """
+    plan = load_plan(meeting_id)
+    upto = plan.get("grow_to")
+    if not plan.get("early") or not upto:
+        return
+    early = cached(meeting_id, 0, 0, plan["cuts"][0], "elevenlabs", language)
+    samples = anchors(path, early) if early is not None and early.voices else []
+    # Solo si hay muestra de todos los que hablaron: alguien que en los
+    # primeros 75 s dijo apenas "claro" quedaría como otra persona.
+    if samples and {label for label, _ in samples} >= set(_order(early.words)):
+        chunk = await split_tail(path, early, (early.end_ms, upto), samples, engine, language, vocabulary, waiting=False)
+        async with _voice_semaphore:
+            voices = await asyncio.to_thread(chunk_voices, _read_pcm(path, 0, upto), chunk.words, VOICE_MS)
+        _save(meeting_id, replace(chunk, voices=voices))
+    else:
+        await transcribe(meeting_id, path, 0, (0, upto), "elevenlabs", engine, language, vocabulary, True)
+    plan = load_plan(meeting_id)
+    plan["cuts"] = [upto] + plan["cuts"][1:]
+    plan.pop("early", None)
+    plan.pop("grow_to", None)
+    _save_plan(meeting_id, plan)
 
 
 # ── Unir los tramos por la voz ───────────────────────────────────
@@ -639,13 +972,16 @@ async def _prepass_once() -> None:
             if not path.exists() or (meeting.meta or {}).get("audio_limit"):
                 continue
             recorded_ms = path.stat().st_size // BYTES_PER_MS
-            if recorded_ms < CHUNK_MS:
+            if recorded_ms < min(EARLY_MS, CHUNK_MS):
                 continue
             decision = await plans.final_pass_for(db, meeting, recorded_ms / 1000)
             # Solo lo que ya está cubierto (plan de la sede o personal): lo que
             # se paga con créditos se decide y se reserva al finalizar.
             if decision.provider == "elevenlabs" and decision.credits:
                 continue
+            people = decision.provider == "elevenlabs"
+            if not people and recorded_ms < CHUNK_MS:
+                continue  # sin personas (Groq) no hay tramo adelantado: no hace falta
             language = stt_language(meeting.language)
             if decision.provider == "elevenlabs":
                 engine = get_stt_provider("elevenlabs", get_settings().elevenlabs_api_key, decision.model)
@@ -654,8 +990,15 @@ async def _prepass_once() -> None:
                 if not groq:
                     continue
                 engine = get_stt_provider("groq", groq)
-            plan = extend_plan(meeting.id, path, recorded_ms, final=False)
+            plan = extend_plan(meeting.id, path, recorded_ms, final=False, early=people)
             with_voices = plan["mode"] == "voice"
+            if plan.get("early") and plan.get("grow_to"):
+                # Ya están los primeros 5 minutos: el tramo adelantado crece hasta ahí.
+                jobs.append((
+                    meeting.id, path, None, (plan["cuts"][0], plan["grow_to"]), decision.provider, engine, language,
+                    await _vocabulary(db, meeting), with_voices,
+                ))
+                continue
             # Solo los tramos con su corte decidido (el último, el que se está grabando, no).
             for index, span in enumerate(spans(plan, recorded_ms)[: len(plan["cuts"])]):
                 if not cached(meeting.id, index, *span, decision.provider, language):
@@ -664,11 +1007,34 @@ async def _prepass_once() -> None:
                         await _vocabulary(db, meeting), with_voices,
                     ))
                     break  # de a un tramo por reunión por vuelta
-    for meeting_id, path, index, span, provider, engine, language, vocabulary, with_voices in jobs:
+
+    async def one(meeting_id, path, index, span, provider, engine, language, vocabulary, with_voices) -> None:
+        async with SessionLocal() as db:
+            status = (await db.execute(select(Meeting.status).where(Meeting.id == meeting_id))).scalar()
+        if status not in ("live", "paused"):
+            return  # la terminaron mientras esperaba su turno: lo que falte va con la cola
+        if index is None:
+            job = grow_first(meeting_id, path, engine, language, vocabulary)
+        else:
+            job = transcribe(meeting_id, path, index, span, provider, engine, language, vocabulary, with_voices)
+        task = asyncio.ensure_future(job)
+        _in_flight[meeting_id] = (task, time.monotonic(), span[1] - span[0])
         try:
-            await transcribe(meeting_id, path, index, span, provider, engine, language, vocabulary, with_voices)
+            await task
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            if not task.cancelled() or (current is not None and current.cancelling()):
+                raise  # se está apagando el servidor
+            # La cortó "Finalizar" (`_settle_in_flight`): ese audio va con la cola.
         except Exception as exc:  # noqa: BLE001 - se reintenta en la próxima vuelta o al finalizar
             log.warning("tramo %s de %s falló: %s", index, meeting_id, exc)
+        finally:
+            if _in_flight.get(meeting_id, (None,))[0] is task:
+                del _in_flight[meeting_id]
+
+    # Las reuniones a la vez (antes, una detrás de otra: con varias grabando,
+    # el tramo de la última esperaba ~13 s por cada una de las anteriores).
+    await asyncio.gather(*(one(*job) for job in jobs))
 
 
 async def prepass_loop() -> None:
