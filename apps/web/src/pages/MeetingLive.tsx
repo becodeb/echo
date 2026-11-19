@@ -759,7 +759,18 @@ export default function MeetingLive() {
   // Hasta que conteste si hablan alumnos, nada va a ElevenLabs: se pregunta
   // grabando (sin cortar) y, si no contestó, antes de finalizar.
   const minorsPending = !!meeting?.meta?.minors_pending;
-  const [minorsAsk, setMinorsAsk] = useState(false);
+  // "Antes de terminar": primero si hablan alumnos ("Grabar ya") y después si
+  // se guardan las voces para que "Mi voz" aprenda (solo si alguien que pudo
+  // estar grabó su voz con esa opción prendida). Con "No" no se guarda nada.
+  const { data: voicesQuestion } = useQuery({
+    queryKey: ["meeting-voices", id],
+    queryFn: () => api<{ ask: boolean; answer: string | null }>(`/api/meetings/${id}/voices`),
+    enabled: !!id,
+    staleTime: 60_000,
+  });
+  // Con alumnos (marcado grabando) no se guarda ninguna voz: no se pregunta.
+  const askVoices = !!voicesQuestion?.ask && !meeting?.meta?.minors;
+  const [finishStep, setFinishStep] = useState<"minors" | "voices" | null>(null);
   const [minorsBusy, setMinorsBusy] = useState(false);
   const answerMinors = async (minors: boolean, thenFinish = false) => {
     if (!id) return;
@@ -767,8 +778,25 @@ export default function MeetingLive() {
     try {
       await api(`/api/meetings/${id}`, { method: "PATCH", body: JSON.stringify({ minors }) });
       await queryClient.invalidateQueries({ queryKey: ["meeting", id] });
-      setMinorsAsk(false);
-      if (thenFinish) void finish();
+      if (!thenFinish) return;
+      if (!minors && askVoices) setFinishStep("voices");
+      else {
+        setFinishStep(null);
+        void finish();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo guardar la respuesta");
+    } finally {
+      setMinorsBusy(false);
+    }
+  };
+  const answerVoices = async (keep: boolean) => {
+    if (!id) return;
+    setMinorsBusy(true);
+    try {
+      await api(`/api/meetings/${id}/voices`, { method: "PUT", body: JSON.stringify({ keep }) });
+      setFinishStep(null);
+      void finish();
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo guardar la respuesta");
     } finally {
@@ -776,7 +804,8 @@ export default function MeetingLive() {
     }
   };
   const finishOrAsk = () => {
-    if (minorsPending) setMinorsAsk(true);
+    if (minorsPending) setFinishStep("minors");
+    else if (askVoices) setFinishStep("voices");
     else void finish();
   };
 
@@ -1378,19 +1407,38 @@ export default function MeetingLive() {
           </Button>
         </div>
       </Modal>
-      <Modal open={minorsAsk} onClose={() => setMinorsAsk(false)} title="Antes de terminar">
-        <p className="text-sm text-ink-600">
-          ¿Hablaron alumnos en esta reunión? Si hablaron, Echo no manda sus voces a ElevenLabs y no separa quién
-          habló.
-        </p>
-        <div className="mt-6 space-y-2.5">
-          <Button onClick={() => answerMinors(false, true)} disabled={minorsBusy} className="w-full !min-h-14 text-base">
-            No, terminar
-          </Button>
-          <Button variant="soft" onClick={() => answerMinors(true, true)} disabled={minorsBusy} className="w-full !min-h-12">
-            Sí, hablaron alumnos
-          </Button>
-        </div>
+      <Modal open={finishStep !== null} onClose={() => setFinishStep(null)} title="Antes de terminar">
+        {finishStep === "minors" ? (
+          <>
+            <p className="text-sm text-ink-600">
+              ¿Hablaron alumnos en esta reunión? Si hablaron, Echo no manda sus voces a ElevenLabs y no separa quién
+              habló.
+            </p>
+            <div className="mt-6 space-y-2.5">
+              <Button onClick={() => answerMinors(false, true)} disabled={minorsBusy} className="w-full !min-h-14 text-base">
+                No hablaron alumnos
+              </Button>
+              <Button variant="soft" onClick={() => answerMinors(true, true)} disabled={minorsBusy} className="w-full !min-h-12">
+                Sí, hablaron alumnos
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="text-sm text-ink-600">
+              ¿Echo puede guardar las voces de esta reunión para reconocer mejor a cada uno la próxima vez? Si
+              alguien queda sin nombre, su voz se guarda hasta 7 días, por si se lo ponés; nunca el audio.
+            </p>
+            <div className="mt-6 space-y-2.5">
+              <Button onClick={() => answerVoices(true)} disabled={minorsBusy} className="w-full !min-h-14 text-base">
+                Sí, terminar
+              </Button>
+              <Button variant="soft" onClick={() => answerVoices(false)} disabled={minorsBusy} className="w-full !min-h-12">
+                No guardar las voces
+              </Button>
+            </div>
+          </>
+        )}
       </Modal>
       <VoiceBeforeMeeting
         open={voiceAsk}

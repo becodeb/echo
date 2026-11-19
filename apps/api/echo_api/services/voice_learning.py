@@ -99,6 +99,8 @@ MANUAL_FLOOR = -0.10
 # Cuánto se guarda la voz de alguien sin nombre. En producción el 95 % de los
 # nombres a mano se pone en las primeras 3 horas, y el más tardío a los 3 días.
 PENDING_DAYS = 7
+# Lo que respondió quien grabó al finalizar: "keep" o "forget" (en meta).
+VOICES_KEY = "voices"
 
 
 @dataclass
@@ -188,7 +190,16 @@ def similarity(part, embedding) -> float:
 
 def _minors(meeting: Meeting) -> bool:
     meta = meeting.meta or {}
-    return bool(meta.get("minors") or meta.get("minors_pending"))
+    return bool(meta.get("minors") or meta.get("minors_pending") or meta.get(VOICES_KEY) == "forget")
+
+
+async def forget_meeting(db: AsyncSession, meeting_id: uuid.UUID) -> None:
+    """Dijeron que no: ni voces sin nombre guardadas ni nada aprendido de esta reunión."""
+    await forget_pending(db, meeting_id)
+    for row in (
+        await db.execute(select(VoiceLearning).where(VoiceLearning.meeting_id == meeting_id))
+    ).scalars().all():
+        await _unlearn(db, row)
 
 
 # ── Base ─────────────────────────────────────────────────────────

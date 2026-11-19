@@ -13,7 +13,7 @@ from ..services import voice_learning
 from ..services.audit import audit
 from ..services.privacy import fold
 from ..services.speaker_labels import put_name
-from ..services.speaker_names import VOICE_REJECTED
+from ..services.speaker_names import VOICE_REJECTED, voice_candidates
 
 router = APIRouter(prefix="/api/meetings/{meeting_id}", tags=["transcript"])
 
@@ -387,3 +387,50 @@ async def create_speaker(
     await db.commit()
     await db.refresh(speaker)
     return {"id": str(speaker.id), "label": speaker.label, "display_name": speaker.display_name}
+
+
+# ── Guardar las voces para que "Mi voz" aprenda ─────────────────
+
+
+class KeepVoicesIn(BaseModel):
+    keep: bool
+
+
+@router.get("/voices")
+async def voices_question(
+    meeting_id: uuid.UUID,
+    ctx: OrgContext = Depends(get_org_context),
+    db: AsyncSession = Depends(get_db),
+):
+    """Si al finalizar hay que preguntar "¿Guardamos las voces?".
+
+    Solo tiene sentido si alguien que pudo estar grabó su voz con "Mejorar el
+    reconocimiento con mis reuniones" prendido, y nunca con alumnos.
+    """
+    meeting = await get_meeting_or_404(meeting_id, ctx, db)
+    meta = meeting.meta or {}
+    answer = meta.get(voice_learning.VOICES_KEY)
+    if answer or meta.get("minors") or not can_edit_meeting(ctx, meeting):
+        return {"ask": False, "answer": answer}
+    candidates = await voice_candidates(db, meeting)
+    return {"ask": any(c.voice is not None and c.learn for c in candidates), "answer": None}
+
+
+@router.put("/voices")
+async def keep_voices(
+    meeting_id: uuid.UUID,
+    data: KeepVoicesIn,
+    ctx: OrgContext = Depends(get_org_context),
+    db: AsyncSession = Depends(get_db),
+):
+    """La respuesta de quien graba. "No": no se guarda ninguna voz de esta
+    reunión y se deshace lo que se hubiera aprendido de ella."""
+    meeting = await get_meeting_or_404(meeting_id, ctx, db, minimum_role="editor")
+    if not can_edit_meeting(ctx, meeting):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Sin permiso de edición")
+    meeting.meta = {**(meeting.meta or {}), voice_learning.VOICES_KEY: "keep" if data.keep else "forget"}
+    if not data.keep:
+        await voice_learning.forget_meeting(db, meeting.id)
+    await audit(db, ctx.org_id, ctx.user.id, "meeting.voices", "meeting", str(meeting.id), detail={"keep": data.keep})
+    await db.commit()
+    return {"answer": meeting.meta[voice_learning.VOICES_KEY]}

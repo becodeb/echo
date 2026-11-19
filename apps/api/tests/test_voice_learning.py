@@ -291,3 +291,37 @@ def test_naming_is_never_blocked_by_learning(client):
     speaker_id = _speaker(meeting_id, None)
     _name(client, owner, meeting_id, speaker_id, "Mariana Gibson", owner.user_id)
     assert _sql_rows("SELECT display_name FROM speakers WHERE id = :s", s=speaker_id) == [("Mariana Gibson",)]
+
+
+def test_if_they_say_no_at_finish_no_voice_is_kept_and_nothing_is_learned(client):
+    """Al finalizar se pregunta si se guardan las voces; con "No", nada."""
+    owner, meeting = _school(client)
+    meeting_id = meeting()
+    url = f"/api/meetings/{meeting_id}/voices"
+    # La dueña grabó su voz con la opción prendida: se pregunta.
+    assert client.get(url, headers=owner.headers).json() == {"ask": True, "answer": None}
+
+    # Aprendió de esta reunión y quedó otra voz sin nombre guardada.
+    learned = _speaker(meeting_id, _part(_near(BAUTI, 0.8)), '{"person_name": "Mariana Gibson", "source": "voz"}')
+    _name(client, owner, meeting_id, learned, "Mariana Gibson", owner.user_id)
+    pending = _speaker(meeting_id, _part(_near(BAUTI, 0.3)))
+    assert _state(owner.user_id) == (1, False, 1)
+
+    assert client.put(url, json={"keep": False}, headers=owner.headers).json() == {"answer": "forget"}
+    assert _state(owner.user_id) == (0, True, 0)
+    [(kept,)] = _sql_rows("SELECT voice_print IS NOT NULL FROM speakers WHERE id = :s", s=pending)
+    assert kept is False
+    # Ya contestó: no se vuelve a preguntar, y nombrar después tampoco enseña.
+    assert client.get(url, headers=owner.headers).json() == {"ask": False, "answer": "forget"}
+    later = _speaker(meeting_id, _part(_near(BAUTI, 0.8)))
+    _name(client, owner, meeting_id, later, "Mariana Gibson", owner.user_id)
+    assert _state(owner.user_id) == (0, True, 0)
+
+
+def test_the_voices_question_is_not_asked_with_students_or_without_anyone_learning(client):
+    owner, meeting = _school(client)
+    with_students = meeting(minors=True)
+    assert client.get(f"/api/meetings/{with_students}/voices", headers=owner.headers).json()["ask"] is False
+    nobody = EchoTestUser(client, org_name=f"Colegio {uuid.uuid4().hex[:4]}")
+    plain = client.post("/api/meetings", json={"title": "x", "level": "primaria"}, headers=nobody.headers).json()["id"]
+    assert client.get(f"/api/meetings/{plain}/voices", headers=nobody.headers).json()["ask"] is False

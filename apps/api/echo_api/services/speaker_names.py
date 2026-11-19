@@ -191,6 +191,11 @@ def could_have_been(
     return present & {member_id for member_id, _ in members}
 
 
+async def voice_candidates(db, meeting: Meeting) -> list[Candidate]:
+    """Quiénes pudieron estar en la reunión, con su voz si la grabaron."""
+    return await _candidates(db, meeting)
+
+
 async def _candidates(db, meeting: Meeting) -> list[Candidate]:
     members = (
         await db.execute(
@@ -257,6 +262,9 @@ async def resolve(
             candidates = await _candidates(db, meeting)
             meta = meeting.meta or {}
             minors = bool(meta.get("minors") or meta.get("minors_pending"))
+            # Al finalizar dijeron que no se guarden las voces: no se aprende
+            # nada de esta reunión (routers/transcript.py, `keep_voices`).
+            refused = meta.get(voice_learning.VOICES_KEY) == "forget"
         if not any(c.voice is not None for c in candidates):
             prints = {}
         elif prints is None:
@@ -266,7 +274,7 @@ async def resolve(
                 prints = await asyncio.to_thread(voiceprint.people_prints, pcm, turns)
         names = decide(rows, candidates, prints)
         if voices is not None:
-            voices.update(voice_learning.notes(rows, candidates, prints, names, minors))
+            voices.update(voice_learning.notes(rows, candidates, prints, names, minors or refused))
         if names:
             log.info("nombres de %s: %s", meeting_id,
                      {label: (n.source, n.accepted, n.score) for label, n in names.items()})

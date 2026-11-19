@@ -225,7 +225,9 @@ function Privacy() {
             Para poder aprender cuando alguien confirma quién habló después de la reunión (el audio ya se borró), Echo
             guarda hasta 7 días esa lista de números de las personas que todavía no tienen nombre, y solo de las que
             podrían ser alguien que grabó su voz y tiene esa opción activada. Se borra apenas se le pone nombre a la
-            persona, al borrar la reunión o a los 7 días. Con esos números no se nombra ni se busca a nadie.
+            persona, al borrar la reunión o a los 7 días. Con esos números no se nombra ni se busca a nadie. Al
+            terminar cada reunión, Echo le pregunta a quien la grabó si se guardan las voces: si contesta que no, no se
+            guarda ninguna y no se aprende nada de esa reunión.
           </li>
           <li>
             La muestra y la huella se guardan hasta que las borres desde Ajustes → Mi voz, y se borran también si das de
