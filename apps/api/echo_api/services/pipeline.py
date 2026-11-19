@@ -74,6 +74,7 @@ from .memory_svc import update_memory_from_meeting
 from .recording import finalize_recording
 from .minutes_gen import generate_minutes
 from .rag import embed_meeting_segments
+from .speaker_labels import put_known_names
 from .task_owner import task_owner
 from .insights_live import _is_duplicate
 from .transcript_util import format_ms, is_grounded, load_transcript_lines, transcript_to_text
@@ -87,6 +88,10 @@ SPEAKER_COLORS = ["#6366f1", "#0ea5e9", "#10b981", "#f59e0b", "#ef4444", "#8b5cf
 # de la otra, y las tareas salían a los 3 minutos. Leer el transcript entero
 # no tarda más (27/10: 6.000 o 22.000 tokens de entrada, el mismo tiempo).
 SINGLE_PASS_CHAR_LIMIT = 300_000
+
+# Cuánto espera el acta a que la IA deduzca los nombres de quienes no lo
+# tienen (services/diarization.name_speakers). Lo normal son 2 a 4 s.
+NAMES_WAIT_SECONDS = 8
 
 
 async def _merge_state(meeting_id: uuid.UUID, patch: dict) -> None:
@@ -208,6 +213,7 @@ async def _run(meeting_id: uuid.UUID) -> None:
         return
 
     provider = None
+    names_task: asyncio.Task | None = None
     if llm_config:
         provider = get_llm_provider(
             llm_config.provider, llm_config.api_key, llm_config.model, llm_config.base_url
@@ -220,11 +226,20 @@ async def _run(meeting_id: uuid.UUID) -> None:
         # conversación. Va antes de todo lo demás para que el acta y el
         # resumen ya digan quién dijo qué.
         if diarized:
+            names_task = asyncio.create_task(name_speakers(meeting_id, provider))
             try:
-                if await name_speakers(meeting_id, provider):
+                # Son 2 a 4 s. Si un día la IA tarda mucho más, el acta no la
+                # espera: sale con "Persona 2" donde falte y, cuando el nombre
+                # llega, se pone en el resumen y las tareas (más abajo).
+                named = await asyncio.wait_for(asyncio.shield(names_task), NAMES_WAIT_SECONDS)
+                names_task = None
+                if named:
                     async with SessionLocal() as db:
                         lines = await load_transcript_lines(db, meeting_id)
+            except TimeoutError:
+                log.warning("nombres de hablantes: más de %s s, el acta arranca sin esperarlos", NAMES_WAIT_SECONDS)
             except Exception as exc:  # noqa: BLE001 - sin nombres queda "Persona 1"
+                names_task = None
                 log.warning("nombres de hablantes fallaron meeting=%s: %s", meeting_id, exc)
         mark("nombres")
 
@@ -248,6 +263,9 @@ async def _run(meeting_id: uuid.UUID) -> None:
     else:
         skipped.append("minutes:llm_no_configurado")
 
+    # El índice del chat, a la par del acta. Después de los nombres y no
+    # antes: los nombres de las personas también se sacan del texto que se
+    # manda a indexar (services/privacy.scrub_for_embeddings).
     async def _embeddings() -> None:
         if not embeddings_config:
             skipped.append("embeddings:no_configurado")
@@ -307,6 +325,14 @@ async def _run(meeting_id: uuid.UUID) -> None:
         except Exception as exc:  # noqa: BLE001 - generate_minutes ya dejó registrada la falla
             log.warning("acta fallo: %s", exc)
             skipped.append(f"minutes:{exc}")
+
+    if names_task is not None:
+        # Los nombres llegaron tarde: lo ya escrito deja de decir "Persona 2".
+        try:
+            if await names_task:
+                await put_known_names(meeting_id)
+        except Exception as exc:  # noqa: BLE001 - sin nombres queda "Persona 1"
+            log.warning("nombres de hablantes fallaron meeting=%s: %s", meeting_id, exc)
 
     mark("total")
     log.info("pipeline %s: %s", meeting_id, timings)

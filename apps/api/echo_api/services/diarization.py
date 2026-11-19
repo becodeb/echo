@@ -6,7 +6,7 @@ resultado reemplaza al texto en vivo. Una sola fuente por reunión
 (docs/plan-transcripcion-y-planes.md, §3):
 
 - **Con personas** (plan de la organización, plan individual o un crédito;
-  services/plans.py): ElevenLabs Scribe v2 sobre el audio entero. Cada
+  services/plans.py): ElevenLabs Scribe v3 sobre el audio entero. Cada
   palabra trae su tiempo y su persona, así que texto y personas salen del
   MISMO resultado y los turnos se arman de las palabras. Ninguna palabra
   queda sin persona. Después, services/speaker_names.py pone los nombres: lo

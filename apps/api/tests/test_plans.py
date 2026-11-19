@@ -89,17 +89,20 @@ def test_final_pass_follows_the_plan(client, monkeypatch):
     minors = _run(_final_pass(_meeting(client, user, people=True, minors=True), 600))
     assert (minors.provider, minors.reason) == ("groq", "minors")
 
-    # Institución: siempre con personas, sin créditos, con el Scribe de siempre.
+    # Institución: siempre con personas, sin créditos, con Scribe v3 como todas las sedes.
     school = _run(_final_pass(_meeting(client, user), 600))
     assert (school.provider, school.credits, school.covered_by, school.model) == (
-        "elevenlabs", 0, "organization", "scribe_v2"
+        "elevenlabs", 0, "organization", "scribe_v3"
     )
 
 
-def test_becode_accounts_try_the_new_scribe(client, monkeypatch):
-    """Scribe v3 se prueba primero con las reuniones de las cuentas de Becode."""
+def test_scribe_v3_is_for_every_account_and_never_for_minors(client, monkeypatch):
+    """Scribe v3 ya no es solo de las cuentas de Becode: va para todas, con las mismas reglas."""
     monkeypatch.setattr(get_settings(), "elevenlabs_api_key", "xi-test")
     user = EchoTestUser(client, org_name=f"Colegio {uuid.uuid4().hex[:4]}")
+    # Con un crédito (plan Base): el mismo modelo que una sede con plan.
+    credit = _run(_final_pass(_meeting(client, user, people=True), 600))
+    assert (credit.provider, credit.covered_by, credit.model) == ("elevenlabs", "credits", "scribe_v3")
     _sql("UPDATE users SET is_superadmin = true WHERE id = :id", id=user.user_id)
     result = _run(_final_pass(_meeting(client, user), 600))
     assert (result.provider, result.covered_by, result.model) == ("elevenlabs", "organization", "scribe_v3")
@@ -352,15 +355,17 @@ def test_imports_count_and_respect_the_audio_hours(client):
 def test_every_model_echo_uses_has_a_price():
     """Un modelo sin precio sale "sin precio" en el Panel de Becode: no puede pasar."""
     from echo_api.services.ai_settings import _default_model
-    from echo_api.services.stt.base import GROQ_MODEL, SCRIBE_MODEL, SCRIBE_TRIAL_MODEL
+    from echo_api.services.stt.base import GROQ_MODEL, SCRIBE_MODEL
 
     for provider in ("openai", "groq"):
         assert plans.llm_cost(_default_model(provider), 1000, 1000) is not None, provider
     assert plans.embedding_cost("text-embedding-3-small", 1000) is not None
     assert plans.stt_cost("groq", GROQ_MODEL, 3600) == 0.04
-    assert plans.stt_cost("elevenlabs", SCRIBE_MODEL, 3600) == 0.22
-    assert plans.stt_cost("elevenlabs", SCRIBE_MODEL, 3600, keyterms=True, entities=True) == 0.34
-    assert plans.stt_cost("elevenlabs", SCRIBE_TRIAL_MODEL, 3600) == 0.20
+    assert SCRIBE_MODEL == "scribe_v3"
+    assert plans.stt_cost("elevenlabs", SCRIBE_MODEL, 3600) == 0.20
+    assert plans.stt_cost("elevenlabs", SCRIBE_MODEL, 3600, keyterms=True, entities=True) == 0.32
+    # Lo que ya se consumió con v2 sigue teniendo precio en el panel.
+    assert plans.stt_cost("elevenlabs", "scribe_v2", 3600) == 0.22
 
 
 def test_free_accounts_get_the_free_plan_and_paid_ones_the_rest(client, monkeypatch):

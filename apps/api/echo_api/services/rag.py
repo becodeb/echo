@@ -1,4 +1,5 @@
 """RAG: embeddings del transcript + retrieval semántico con pgvector."""
+import asyncio
 import logging
 import re
 import uuid
@@ -14,6 +15,7 @@ from .embeddings import embed_texts
 log = logging.getLogger("echo.rag")
 
 EMBED_BATCH = 64
+EMBED_PARALLEL = 4
 # los segmentos cortos se agrupan en chunks de ~600 chars para mejor recall
 CHUNK_TARGET_CHARS = 600
 
@@ -38,19 +40,35 @@ async def embed_meeting_segments(meeting_id: uuid.UUID, config: EmbeddingsConfig
         )
         if not rows:
             return 0
+        # Los lotes a la vez (de a EMBED_PARALLEL): uno detrás de otro eran ~2 s
+        # por lote, y en una reunión de 45 minutos (15 lotes) el índice era lo
+        # último en terminar, medio minuto después del acta.
+        batches = [rows[start : start + EMBED_BATCH] for start in range(0, len(rows), EMBED_BATCH)]
+        gate = asyncio.Semaphore(EMBED_PARALLEL)
+
+        async def embed(batch: list[TranscriptSegment]) -> list[list[float]]:
+            async with gate:
+                return await embed_texts(
+                    config,
+                    [segment.text for segment in batch],
+                    org_id=batch[0].organization_id,
+                    meeting_id=meeting_id,
+                )
+
+        results = await asyncio.gather(*(embed(batch) for batch in batches), return_exceptions=True)
         total = 0
-        for start in range(0, len(rows), EMBED_BATCH):
-            batch = rows[start : start + EMBED_BATCH]
-            vectors = await embed_texts(
-                config,
-                [segment.text for segment in batch],
-                org_id=batch[0].organization_id,
-                meeting_id=meeting_id,
-            )
+        failure: BaseException | None = None
+        for batch, vectors in zip(batches, results, strict=True):
+            if isinstance(vectors, BaseException):
+                failure = failure or vectors
+                continue
             for segment, vector in zip(batch, vectors):
                 segment.embedding = vector
             total += len(batch)
-            await db.commit()
+        # Lo que salió queda guardado aunque algún lote haya fallado (como antes).
+        await db.commit()
+        if failure is not None:
+            raise failure
         await _record_embeddings(db, meeting_id, config, sum(len(segment.text) for segment in rows))
         return total
 

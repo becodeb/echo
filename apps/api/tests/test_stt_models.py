@@ -150,12 +150,20 @@ SCRIBE_PAYLOAD = {
 }
 
 
+def test_elevenlabs_takes_the_working_audio_as_raw_pcm(monkeypatch):
+    """Los pedazos de la cola van en PCM, sin pasar por ffmpeg (services/final_chunks.py)."""
+    provider = get_stt_provider("elevenlabs", "k")
+    _run(monkeypatch, SCRIBE_PAYLOAD, provider.transcribe_file(bytes(3200), "cola-0-0-100.pcm", "es"))
+    assert _Capture.sent[0]["file_format"] == "pcm_s16le_16"
+
+
 def test_elevenlabs_request_asks_for_words_speakers_and_entities(monkeypatch):
     provider = get_stt_provider("elevenlabs", "k")
     vocabulary = ["Glifing", "x" * 60, "uno dos tres cuatro cinco seis", "Glifing"]
     _run(monkeypatch, SCRIBE_PAYLOAD, provider.transcribe_file(b"RIFF", "a.wav", "es", vocabulary))
     form = _Capture.sent[0]
-    assert form["model_id"] == "scribe_v2"
+    assert form["model_id"] == "scribe_v3"
+    assert "file_format" not in form  # solo el PCM crudo de la cola lo lleva
     assert form["language_code"] == "spa"
     assert form["diarize"] == "true"
     assert form["timestamps_granularity"] == "word"

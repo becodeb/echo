@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..config import get_settings
 from ..models import BillingPlan, Meeting, Organization, UsageEvent, User
 from ..models.billing import PLAN_BASE
-from .stt.base import SCRIBE_MODEL, SCRIBE_TRIAL_MODEL
+from .stt.base import SCRIBE_MODEL
 
 ARGENTINA = timezone(timedelta(hours=-3))
 
@@ -413,9 +413,7 @@ async def final_pass_for(db: AsyncSession, meeting: Meeting, duration_seconds: f
         return FinalPass("groq", reason="no_provider")
     access = await people_access(db, org, user)
     if access.mode == "always":
-        # Las reuniones de las cuentas de Becode prueban el Scribe nuevo.
-        model = SCRIBE_TRIAL_MODEL if user.is_superadmin else SCRIBE_MODEL
-        return FinalPass("elevenlabs", covered_by=access.source, model=model)
+        return FinalPass("elevenlabs", covered_by=access.source)
     if not people_requested(meeting):
         return FinalPass("groq", reason="not_requested")
     if access.mode == "none":
