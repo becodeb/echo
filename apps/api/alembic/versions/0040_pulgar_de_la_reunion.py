@@ -1,21 +1,18 @@
 """El pulgar de "¿Salió bien esta reunión?", para el medidor de calidad.
 
 Revision ID: 0040
-Revises: 0038
+Revises: 0039
 Create Date: 2026-11-19
 
 Con chequeo porque en una base nueva 0001 ya arma las tablas desde los modelos.
-
-OJO AL UNIR RAMAS: cuelga de 0038 para que esta rama corra sola. Si la rama de
-"Mi voz" trae una 0039, cambiar acá down_revision a "0039", o alembic queda con
-dos cabezas.
+Cuelga de 0039 ("Mi voz" aprende de las reuniones).
 """
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision = "0040"
-down_revision = "0038"
+down_revision = "0039"
 branch_labels = None
 depends_on = None
 
