@@ -10,8 +10,12 @@ persona, que es lo que después permite asignarle hablante.
 import numpy as np
 
 FRAME_MS = 100
-MIN_MS = 4000  # un tramo más corto transcribe peor: el modelo inventa para completar
-MAX_MS = 12000  # más largo demora el texto en vivo
+# Groq gratis permite 2.000 pedidos por día (verificado el 19/11/2026); con
+# tramos de 4 s una hora de reunión usaba ~900 y el 29/10 se pasó del tope.
+# Con 10 s alcanza para ~2,5 veces más reuniones; el texto en vivo tarda un
+# poco más en aparecer, pero el que queda es el de la pasada final.
+MIN_MS = 10000  # además, un tramo más corto transcribe peor: el modelo inventa para completar
+MAX_MS = 16000  # más largo demora demasiado el texto en vivo
 PAUSE_MS = 500  # silencio que cuenta como pausa
 SEARCH_MS = 3000  # al llegar al máximo, se busca el corte en los últimos 3 s
 MIN_SPEECH_MS = 700  # sin esto de habla no hay nada que mandar todavía

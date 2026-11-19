@@ -38,36 +38,36 @@ def test_short_audio_waits():
 
 
 def test_cut_in_the_middle_of_a_pause():
-    audio = _tone(4.5) + _silence(0.6)
+    audio = _tone(10.5) + _silence(0.6)
     cut = find_cut(audio)
     assert cut is not None
-    assert 4.5 * RATE * 2 <= cut <= 5.1 * RATE * 2
+    assert 10.5 * RATE * 2 <= cut <= 11.1 * RATE * 2
 
 
 def test_a_quieter_voice_is_not_a_pause():
     # Reunión real 99b4b81c: Vanina hablaba más bajo que Bautista y se le
     # cortaba en medio de la frase como si fuera silencio.
-    audio = _tone(3.0, amplitude=8000) + _tone(1.5, amplitude=2500)
+    audio = _tone(9.0, amplitude=8000) + _tone(1.5, amplitude=2500)
     assert find_cut(audio) is None
 
 
 def test_no_cut_while_still_speaking():
-    assert find_cut(_tone(5.0)) is None
+    assert find_cut(_tone(11.0)) is None
 
 
 def test_continuous_speech_is_cut_at_the_quietest_moment():
-    # Habla de corrido 12 s con un bajón de volumen a los 10,5 s.
-    audio = _tone(10.5) + _tone(0.2, amplitude=900) + _tone(1.5)
+    # Habla de corrido 16 s con un bajón de volumen a los 14,5 s.
+    audio = _tone(14.5) + _tone(0.2, amplitude=900) + _tone(1.5)
     cut = find_cut(audio)
     assert cut is not None
-    assert 10.4 * RATE * 2 <= cut <= 10.8 * RATE * 2
+    assert 14.4 * RATE * 2 <= cut <= 14.8 * RATE * 2
 
 
 def test_noisy_room_still_finds_the_pause():
     noise = _tone(0.6, amplitude=500, freq=50)
-    audio = _tone(4.5, amplitude=6000) + noise
+    audio = _tone(10.5, amplitude=6000) + noise
     cut = find_cut(audio)
-    assert cut is not None and cut > 4.5 * RATE * 2
+    assert cut is not None and cut > 10.5 * RATE * 2
 
 
 # ── Nombres con la IA ────────────────────────────────────────────
