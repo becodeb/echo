@@ -11,6 +11,7 @@ import OnboardingOrg from "./pages/OnboardingOrg";
 import Dashboard from "./pages/Dashboard";
 import Install from "./pages/Install";
 import { usePageLocation } from "./pages/settings/pageLocation";
+import { useStayFresh } from "./lib/useStayFresh";
 
 const loadMeetingLive = () => import("./pages/MeetingLive");
 const MeetingLive = lazy(loadMeetingLive);
@@ -89,10 +90,11 @@ function FullLoader() {
 }
 
 export default function App() {
-  const { loading, user, organizations } = useAuth();
+  const { loading, user, organizations, refreshSession } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const myAccess = useMyAccess();
+  useStayFresh(refreshSession, !!user);
 
   // Después de entrar con Google (que sale de la página), volver al link que
   // se quería abrir.

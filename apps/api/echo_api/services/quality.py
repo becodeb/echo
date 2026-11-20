@@ -69,6 +69,12 @@ CHANGES: list[dict] = [
         "huellas sin lo común del modelo para no inventar personas; acta, resumen y tareas con Claude Haiku; "
         "«Persona N» se reemplaza al poner el nombre.",
     },
+    {
+        "at": "2026-11-19T17:45:00-03:00",
+        "title": "Mi voz aprende",
+        "detail": "La huella de cada persona mejora con sus reuniones (solo cuando se sabe quién habló y sin alumnos); "
+        "al finalizar se pregunta si se guardan las voces.",
+    },
 ]
 
 # better: "down" = menos es mejor, "up" = más es mejor, None = solo contexto.
