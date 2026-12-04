@@ -75,6 +75,12 @@ CHANGES: list[dict] = [
         "detail": "La huella de cada persona mejora con sus reuniones (solo cuando se sabe quién habló y sin alumnos); "
         "al finalizar se pregunta si se guardan las voces.",
     },
+    {
+        "at": "2026-12-04T11:50:00-03:00",
+        "title": "Nombre de quien grabó",
+        "detail": "Quien grabó queda con su nombre: por su voz (mismo umbral que para sugerir) o porque la IA "
+        "reconoce que es quien abre y conduce. Se guarda cuánto tarda cada paso antes del acta.",
+    },
 ]
 
 # better: "down" = menos es mejor, "up" = más es mejor, None = solo contexto.
