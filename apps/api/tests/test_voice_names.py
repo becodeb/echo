@@ -59,6 +59,22 @@ def test_the_voice_only_suggests_and_nobody_twice():
     assert decide([], [bauti], twins) == {}
 
 
+def test_the_voice_names_who_recorded_because_they_were_there():
+    bauti = Candidate("Bautista Goñi", uuid.uuid4(), BAUTI)
+    laura = Candidate("Laura Belzunce", uuid.uuid4(), LAURA)
+    prints = {"speaker_1": _near(BAUTI, 0.2), "speaker_2": _near(LAURA, 0.2)}
+    # Grabó Bautista: seguro estuvo, así que su voz pone el nombre. Laura
+    # (que pudo estar) sigue como sugerencia.
+    names = decide([], [bauti, laura], prints, recorder=bauti.user_id)
+    assert {k: (n.name, n.accepted) for k, n in names.items()} == {
+        "speaker_1": ("Bautista Goñi", True), "speaker_2": ("Laura Belzunce", False),
+    }
+    # Con los mismos umbrales: si la voz no lo elige, no se pone nada.
+    assert decide([], [bauti], {"speaker_1": _near(BAUTI, 1.0)}, recorder=bauti.user_id) == {}
+    twins = {"speaker_1": _near(BAUTI, 0.3), "speaker_2": _near(BAUTI, 0.35)}
+    assert decide([], [bauti], twins, recorder=bauti.user_id) == {}
+
+
 def test_without_margin_over_the_second_nothing_is_suggested():
     bauti = Candidate("Bautista Goñi", uuid.uuid4(), BAUTI)
     # Una sola persona en la reunión y parecido ~0,71: como una ajena. Nada.

@@ -12,7 +12,9 @@ Después de separar a las personas (Scribe), en este orden:
    el de un solo miembro. Nunca contra toda la sede. La voz sola no pone el
    nombre: con coincidencia alta y margen queda "¿Puede ser X?" (sin
    porcentaje); si no, nada. Quien ya dijo "no es X" no se vuelve a sugerir
-   en esa reunión.
+   en esa reunión. La excepción es quien grabó: estuvo seguro, así que si
+   la voz lo elige con el mismo umbral y margen, se pone su nombre (4/12:
+   "no toma el nombre del que empieza la reunión").
    Si lo que dijo y la voz no coinciden, gana lo que dijo y la voz queda como
    sugerencia para revisar.
 3. Lo que quede sin nombre lo intenta después la IA (diarization.name_speakers),
@@ -130,9 +132,14 @@ def _names(full_name: str, said: list[str]) -> bool:
 
 
 def decide(
-    rows: list[Row], candidates: list[Candidate], prints: dict[str, np.ndarray]
+    rows: list[Row], candidates: list[Candidate], prints: dict[str, np.ndarray],
+    recorder: uuid.UUID | None = None,
 ) -> dict[str, Naming]:
-    """Junta lo que dijo cada persona y su voz (puro, sin base ni audio)."""
+    """Junta lo que dijo cada persona y su voz (puro, sin base ni audio).
+
+    `recorder`: quien grabó. Seguro estuvo, así que si la voz lo elige se
+    pone el nombre en vez de preguntar.
+    """
     out: dict[str, Naming] = {}
     for label, candidate in said_names(rows, candidates).items():
         out[label] = Naming(candidate.name, candidate.user_id, "dijo", True)
@@ -144,7 +151,8 @@ def decide(
         suggest = voiceprint.SUGGEST if len(people) >= 2 else voiceprint.SUGGEST_ALONE
         for match in voiceprint.assign(scores, suggest=suggest, people=people):
             candidate = with_voice[match.candidate]
-            heard = Naming(candidate.name, candidate.user_id, "voz", False, match.score, margin=match.margin)
+            sure = recorder is not None and candidate.user_id == recorder
+            heard = Naming(candidate.name, candidate.user_id, "voz", sure, match.score, margin=match.margin)
             current = out.get(match.person)
             if current is None:
                 out[match.person] = heard
@@ -265,6 +273,7 @@ async def resolve(
             # Al finalizar dijeron que no se guarden las voces: no se aprende
             # nada de esta reunión (routers/transcript.py, `keep_voices`).
             refused = meta.get(voice_learning.VOICES_KEY) == "forget"
+            recorder = meeting.created_by
         if not any(c.voice is not None for c in candidates):
             prints = {}
         elif prints is None:
@@ -272,7 +281,7 @@ async def resolve(
             if pcm is not None and voiceprint.available():
                 turns = [(label, start, end) for label, _, start, end in rows]
                 prints = await asyncio.to_thread(voiceprint.people_prints, pcm, turns)
-        names = decide(rows, candidates, prints)
+        names = decide(rows, candidates, prints, recorder)
         if voices is not None:
             voices.update(voice_learning.notes(rows, candidates, prints, names, minors or refused))
         if names:

@@ -13,6 +13,7 @@ import wave
 
 from conftest import EchoTestUser
 
+from echo_api.services import diarization
 from echo_api.services import recording as rec
 from echo_api.services.diarization import _replace_transcript, diarize_meeting, name_speakers
 from echo_api.services.stt.channels import is_prompt_echo
@@ -113,6 +114,52 @@ def test_ai_names_the_rest_or_leaves_a_suggestion(client):
     assert by_label["Persona 1"]["display_name"] == "directora"
     assert by_label["Persona 2"]["display_name"] is None
     assert by_label["Persona 2"]["identity_suggestion"]["person_name"] == "Laura (madre de Pedro)"
+
+
+def test_who_recorded_is_named_on_the_person_who_opens(client):
+    user, meeting_id = _meeting_with_people(client)
+
+    class FakeLLM:
+        async def chat_json(self, system, messages):
+            prompt = messages[0]["content"]
+            assert '"recorder"' in prompt and "Mariana Gibson" in prompt
+            return {
+                "speakers": [
+                    {"label": "Persona 1", "name": None, "role": "directora", "confidence": 0.9},
+                    # El mismo nombre en otra persona no se pone.
+                    {"label": "Persona 2", "name": "Mariana Gibson", "role": None, "confidence": 0.9},
+                ],
+                "recorder": {"label": "Persona 1", "confidence": 0.9},
+            }
+
+    assert asyncio.run(name_speakers(meeting_id, FakeLLM())) == 1
+    meeting = client.get(f"/api/meetings/{meeting_id}", headers=user.headers).json()
+    by_label = {s["label"]: s for s in meeting["speakers"]}
+    assert by_label["Persona 1"]["display_name"] == "Mariana Gibson"
+    assert by_label["Persona 2"]["display_name"] is None
+    assert (by_label["Persona 2"]["identity_suggestion"] or {}).get("person_name") != "Mariana Gibson"
+
+    # Ya nombrada, no se vuelve a preguntar quién grabó.
+    class Again:
+        async def chat_json(self, system, messages):
+            assert '"recorder"' not in messages[0]["content"]
+            return {"speakers": []}
+
+    asyncio.run(name_speakers(meeting_id, Again()))
+
+
+def test_who_recorded_needs_a_sure_ai_and_no_other_voice():
+    pending = {"Persona 1", "Persona 2"}
+    choice = diarization.recorder_choice
+    assert choice({"label": "Persona 1", "confidence": 0.85}, pending, None) == "Persona 1"
+    assert choice({"label": "Persona 1", "confidence": 0.65}, pending, None) is None
+    assert choice({"label": None, "confidence": 0.9}, pending, None) is None
+    assert choice({"label": "Persona 7", "confidence": 0.9}, pending, None) is None
+    assert choice("Persona 1", pending, None) is None
+    # La voz ya lo sugería en la misma persona: alcanza con menos.
+    assert choice({"label": "Persona 1", "confidence": 0.6}, pending, "Persona 1") == "Persona 1"
+    # La voz dice que es otra: no se pone.
+    assert choice({"label": "Persona 1", "confidence": 0.95}, pending, "Persona 2") is None
 
 
 def test_without_transcription_keys_nothing_changes(client, monkeypatch):

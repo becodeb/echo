@@ -1000,7 +1000,44 @@ Usá solo lo que surge de la conversación y del contexto. Nunca inventes nombre
 cómo se llama una persona y no es inequívoco por el contexto, dejá "name" en null.
 "role" tiene que ser uno de estos, o null si no es claro: {", ".join(ROLES)}; también
 "<rol> de <materia o nombre>" (maestra de inglés, mamá de [ALUMNO_1]). Nunca otro rol.
-Si no estás seguro, null en los dos."""
+Si no estás seguro, null en los dos.
+Quien grabó la reunión estuvo en ella. Si te piden "recorder", decí cuál de las personas es:
+casi siempre es quien la abre ("la idea de la reunión es...", "les cuento", "me pongo a
+grabar"), presenta el tema, conduce y cierra. Si otra persona conduce o no se distingue,
+"label" en null."""
+
+# Quien grabó, elegido por la IA: con esto se pone el nombre (casi siempre es
+# quien abre y conduce, y seguro estuvo). Si la voz ya lo sugería en esa misma
+# persona, alcanza con menos; si la voz lo sugería en OTRA, no se pone.
+# Ensayo del 4/12 con 30 reuniones reales: donde la voz lo sugería, la IA eligió
+# a la misma persona 6 de 6; contra los que se nombraron solos ("soy..."),
+# acertó 3 de 4 y el error fue con 0,6. Desde 0,7 no hubo errores a la vista.
+# La IA casi nunca pasa de 0,75 en esto: con 0,8 no se nombraba a nadie.
+RECORDER_SURE = 0.7
+RECORDER_WITH_VOICE = 0.5
+
+
+def recorder_choice(
+    pick: dict | None, pending: set[str], voice_label: str | None
+) -> str | None:
+    """A qué persona sin nombre se le pone el nombre de quien grabó (puro).
+
+    `pick`: lo que respondió la IA en "recorder". `voice_label`: la persona a
+    la que la voz le sugirió quien grabó ("¿Puede ser X?"), si hay.
+    """
+    if not isinstance(pick, dict):
+        return None
+    label = str(pick.get("label") or "").strip()
+    if label not in pending:
+        return None
+    try:
+        confidence = float(pick.get("confidence") or 0)
+    except (TypeError, ValueError):
+        return None
+    if voice_label is not None and voice_label != label:
+        return None
+    needed = RECORDER_WITH_VOICE if voice_label == label else RECORDER_SURE
+    return label if confidence >= needed else None
 
 
 async def name_speakers(meeting_id: uuid.UUID, provider) -> int:
@@ -1029,7 +1066,20 @@ async def name_speakers(meeting_id: uuid.UUID, provider) -> int:
             .scalars()
             .all()
         )
-        creator = await db.get(User, meeting.created_by)
+        creator = await db.get(User, meeting.created_by) if meeting.created_by else None
+        # Quien grabó estuvo seguro (las de un Echo Device no tienen persona).
+        # Si nadie lo nombró todavía, la IA dice cuál es (`recorder_choice`).
+        ask_recorder = bool(creator and creator.name) and not any(
+            speaker.user_id == creator.id
+            or (speaker.display_name and _normalize(speaker.display_name) == _normalize(creator.name))
+            for speaker in speakers
+        )
+        voice_label = None
+        if ask_recorder:
+            for speaker in pending:
+                hint = speaker.identity_suggestion or {}
+                if hint.get("source") == "voz" and str(hint.get("user_id") or "") == str(creator.id):
+                    voice_label = speaker.label
         context = [f"Reunión: {meeting.title}"]
         if creator:
             context.append(f"La grabó: {creator.name}")
@@ -1062,22 +1112,36 @@ async def name_speakers(meeting_id: uuid.UUID, provider) -> int:
 
         blocks = []
         for speaker in pending:
-            lines = [seg.text for seg in segments if seg.speaker_id == speaker.id][:14]
-            sample = " / ".join(lines)[:1500]
-            blocks.append(f"{speaker.label}: {sample}")
+            said = [seg.text for seg in segments if seg.speaker_id == speaker.id]
+            sample = " / ".join(said[:14])[:1500]
+            words = sum(len(text.split()) for text in said)
+            blocks.append(f"{speaker.label} ({words} palabras en total): {sample}")
 
+    recorder_ask = (
+        f', "recorder": {{"label": "Persona N" o null, "confidence": número entre 0 y 1}} '
+        f"(cuál de las personas de arriba es {creator.name}, que grabó la reunión)"
+        if ask_recorder
+        else ""
+    )
     prompt = (
         "\n".join(context)
-        + "\n\nLo que dijo cada persona (primeras frases):\n"
+        + "\n\nLo que dijo cada persona (primeras frases; están numeradas en el orden en que hablaron por primera vez):\n"
         + "\n".join(blocks)
         + '\n\nRespondé con {"speakers": [{"label": "Persona 1", "name": string|null, '
-        '"role": string|null, "confidence": número entre 0 y 1}]} con una entrada por cada persona de arriba.'
+        '"role": string|null, "confidence": número entre 0 y 1}]' + recorder_ask
+        + "} con una entrada en speakers por cada persona de arriba."
     )
     # El acta espera este paso: sin razonar sale en un par de segundos (27/10,
     # una reunión de dos horas con 21 personas tardaba 13 s).
     with reasoning("none"):
         result = await provider.chat_json(NAMING_SYSTEM, [{"role": "user", "content": prompt}])
     entries = result.get("speakers", []) if isinstance(result, dict) else []
+    recorder = (
+        recorder_choice(result.get("recorder") if isinstance(result, dict) else None,
+                        {speaker.label for speaker in pending}, voice_label)
+        if ask_recorder
+        else None
+    )
 
     count = 0
     async with SessionLocal() as db:
@@ -1085,12 +1149,26 @@ async def name_speakers(meeting_id: uuid.UUID, provider) -> int:
             speaker.label: speaker
             for speaker in (await db.execute(select(Speaker).where(Speaker.meeting_id == meeting_id))).scalars()
         }
+        if recorder is not None:
+            speaker = by_label.get(recorder)
+            # Alguien pudo ponerle nombre a mano mientras la IA pensaba.
+            if speaker is not None and not speaker.display_name:
+                speaker.display_name = creator.name[:200]
+                speaker.user_id = creator.id
+                speaker.name_source = "ia"
+                speaker.identity_suggestion = None
+                count += 1
+            else:
+                recorder = None
         roles = [str(entry.get("role") or "").strip().lower() for entry in entries]
         for entry in entries:
             speaker = by_label.get(str(entry.get("label") or ""))
             if speaker is None or speaker.display_name:
                 continue
             name = (entry.get("name") or "").strip() or None
+            if name and recorder is not None and _normalize(name) == _normalize(creator.name):
+                # Ya es otra persona: el mismo nombre en dos no.
+                name = None
             role = (entry.get("role") or "").strip() or None
             if role and not _ROLE.match(role):
                 role = None
