@@ -35,6 +35,7 @@ segura, queda sin nombre.
 import asyncio
 import logging
 import re
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -377,14 +378,22 @@ async def _run_final_pass(
     after = _after_audio(live, total_ms)
 
     if decision.provider == "elevenlabs":
+        # Cuánto tarda cada paso hasta que el acta puede arrancar (meta.final_timings,
+        # segundos desde que arranca la pasada): para saber qué achicar (4/12).
+        steps: dict[str, float] = {}
+        began = time.monotonic()
         people = await _people_pass(
-            meeting_id, path, language, vocabulary, decision, organization_id, created_by, total_ms, hold_id
+            meeting_id, path, language, vocabulary, decision, organization_id, created_by, total_ms, hold_id,
+            steps=steps, began=began,
         )
         if people is not None:
             rows, prints = people
             voices: dict = {}
             names = await _names(meeting_id, rows, path, prints, voices)
+            steps["nombres_voz"] = round(time.monotonic() - began, 1)
             await _replace_transcript(meeting_id, rows + after, names, voices=voices)
+            steps["guardado"] = round(time.monotonic() - began, 1)
+            await _update_meta(meeting_id, final_timings=steps)
             return True
 
     # Sin personas (o ElevenLabs falló): texto de Groq, sin etiquetar a nadie.
@@ -577,6 +586,8 @@ async def _people_pass(
     created_by: uuid.UUID,
     total_ms: int,
     hold_id: uuid.UUID | None = None,
+    steps: dict | None = None,
+    began: float | None = None,
 ) -> tuple[list[Row], dict[str, np.ndarray] | None] | None:
     """Scribe sobre la reunión entera: los turnos y, si se unieron por la voz, la huella de cada persona.
 
@@ -596,18 +607,27 @@ async def _people_pass(
     # transcribieron mientras se grababa, así que al finalizar falta poco.
     result = None
     prints: dict[str, np.ndarray] | None = None
+    steps = steps if steps is not None else {}
+    began = began if began is not None else time.monotonic()
+
+    def mark(step: str) -> None:
+        steps[step] = round(time.monotonic() - began, 1)
+
     try:
         engine = get_stt_provider("elevenlabs", get_settings().elevenlabs_api_key, decision.model)
         chunks, mode = await final_chunks.all_chunks(
             meeting_id, path, total_ms, "elevenlabs", engine, language, vocabulary
         )
+        mark("cola")
         similar: list[tuple[str, str, float]] = []
         if mode == "voice":
             mappings, voice_prints = final_chunks.link_voices(chunks)
             similar = final_chunks.similar_voices(chunks, mappings)
+            mark("unir_voces")
             if similar:
                 # Dos voces parecidas: quién es quién por lo que dice cada una.
                 mappings = await _check_by_content(meeting_id, organization_id, created_by, chunks, mappings, similar)
+                mark("por_contenido")
             stitched = final_chunks.relabel(chunks, mappings)
         else:
             stitched, voice_prints = final_chunks.stitch_words(chunks, mode)
