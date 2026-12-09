@@ -42,6 +42,19 @@ ACTA_START_GOAL_SECONDS = 15
 MAX_REAL_SECONDS = 6 * 3600
 # Con menos reuniones que esto un número no dice nada: el panel lo muestra apagado.
 MIN_SAMPLE = 3
+# Lo que se escuchó (4/12, reuniones de Sonia: videollamadas grabadas sin el
+# audio de la llamada, el otro lado no quedó). Una persona dice al menos esto
+# de las palabras, en una reunión de al menos `ONE_VOICE_MIN_SECONDS`.
+ONE_VOICE_SHARE = 0.9
+ONE_VOICE_MIN_SECONDS = 8 * 60
+ONE_VOICE_MIN_WORDS = 200
+# Un hueco sin ningún texto más largo que esto: audio que no llegó, o el
+# otro lado de una llamada que no se escuchó.
+GAP_MS = 90 * 1000
+# Para la lista de reuniones para revisar.
+SLOW_ACTA_SECONDS = 30
+EXTRA_PEOPLE_ALERT = 3
+ALERTS_LIMIT = 40
 
 # Lo que cambió en producción, para comparar antes y después. Es una lista
 # fija y no una tabla: un cambio que mueve la calidad viene con un deploy, y
@@ -114,10 +127,23 @@ METRICS: list[dict] = [
              "Se registra desde el 19/11/2026: antes da 0 sin serlo."},
     {"key": "reassigns", "group": "Quién habló", "label": "Frases pasadas a otra persona por reunión", "unit": "n", "better": "down",
      "help": "Veces que alguien movió una frase a la persona que de verdad la dijo. Se registra desde el 19/11/2026."},
+    {"key": "recorder_named", "group": "Quién habló", "label": "Quien grabó quedó con su nombre", "unit": "%", "better": "up",
+     "help": "En las reuniones grabadas por una persona (no por un dispositivo), cuántas terminaron con esa persona nombrada "
+             "entre las que hablaron. Desde el 4/12/2026 lo intenta Echo solo; antes dependía de que lo pusieran a mano."},
     {"key": "leftover_named", "group": "Quién habló", "label": "«Persona N» escrito aunque ya tiene nombre", "unit": "%", "better": "down",
      "help": "Reuniones donde el resumen, las tareas o el acta dicen «Persona 2» y esa persona ya tiene nombre. Tendría que ser 0."},
     {"key": "leftover_any", "group": "Quién habló", "label": "«Persona N» en resumen, tareas o acta", "unit": "%", "better": "down",
      "help": "Reuniones donde lo escrito nombra a alguien como «Persona N», tenga o no nombre después."},
+    # ── Lo que se escuchó ──
+    {"key": "one_voice", "group": "Lo que se escuchó", "label": "Reuniones donde se escucha a una sola persona", "unit": "%", "better": "down",
+     "help": f"Reuniones de más de {ONE_VOICE_MIN_SECONDS // 60} minutos donde una persona dice el {round(ONE_VOICE_SHARE * 100)} % o más de las palabras. "
+             "Casi siempre es una videollamada grabada sin «Incluir el audio de la llamada»: el otro lado no quedó."},
+    {"key": "gap", "group": "Lo que se escuchó", "label": "Reuniones con huecos sin texto", "unit": "%", "better": "down",
+     "help": f"Reuniones con algún tramo de más de {GAP_MS // 1000} segundos sin ninguna frase: audio que no llegó, micrófono "
+             "silenciado o una parte de la llamada que no se escuchó. Un recreo largo también cuenta."},
+    {"key": "wpm", "group": "Lo que se escuchó", "label": "Palabras por minuto", "unit": "n", "better": None,
+     "help": "Mediana de palabras transcriptas por minuto de reunión. Una charla normal anda entre 100 y 150; si baja mucho, "
+             "se está perdiendo audio o hay mucho silencio."},
     # ── Acta ──
     {"key": "minutes_edited", "group": "Acta", "label": "Actas editadas a mano", "unit": "%", "better": "down",
      "help": "De las actas generadas, cuántas tuvieron al menos una edición de una persona."},
@@ -144,6 +170,11 @@ METRICS: list[dict] = [
      "help": "Mediana de segundos entre tocar Terminar y que Echo empieza a escribir el acta (ya transcribió y puso nombres)."},
     {"key": "acta_start_goal", "group": "Velocidad", "label": f"Arrancan el acta en menos de {ACTA_START_GOAL_SECONDS} s", "unit": "%", "better": "up",
      "help": "Porcentaje de reuniones que llegan al objetivo."},
+    {"key": "t_tail", "group": "Velocidad", "label": "Transcribir el último tramo", "unit": "s", "better": "down",
+     "help": "Mediana de segundos desde Terminar hasta tener transcripto lo que faltaba (lo anterior se transcribe mientras se graba). "
+             "Se mide desde el 4/12/2026."},
+    {"key": "t_after_tail", "group": "Velocidad", "label": "Unir voces y poner nombres", "unit": "s", "better": "down",
+     "help": "Mediana de segundos entre tener todo transcripto y guardar la transcripción con quién habló. Se mide desde el 4/12/2026."},
     {"key": "t_transcript", "group": "Velocidad", "label": "Transcripción con personas", "unit": "s", "better": "down",
      "help": "Mediana de segundos desde Terminar hasta tener la transcripción final con quién habló."},
     {"key": "t_minutes", "group": "Velocidad", "label": "Acta lista", "unit": "s", "better": "down",
@@ -154,7 +185,11 @@ METRICS: list[dict] = [
      "help": "La reunión que más tardó en el período."},
     # ── Fallas y costo ──
     {"key": "failed", "group": "Fallas y costo", "label": "Reuniones con algún paso fallido", "unit": "%", "better": "down",
-     "help": "Reuniones que fallaron, quedaron sin separar personas o salteo algún paso (acta, resumen, tareas, búsqueda)."},
+     "help": "Reuniones que fallaron, quedaron sin separar personas o salteo algún paso (acta, resumen o tareas). "
+             "La búsqueda va en la fila de abajo."},
+    {"key": "search_failed", "group": "Fallas y costo", "label": "Reuniones sin índice de búsqueda", "unit": "%", "better": "down",
+     "help": "Reuniones donde no se pudo armar la búsqueda por significado (queda la búsqueda por palabras). "
+             "Desde el 25/11/2026 OpenAI no tiene crédito y falla en todas."},
     {"key": "empty", "group": "Fallas y costo", "label": "Reuniones sin transcripción", "unit": "%", "better": "down",
      "help": "Reuniones que terminaron sin ningún texto: no se escuchó nada o el audio no llegó."},
     {"key": "cost_meeting", "group": "Fallas y costo", "label": "Costo por reunión", "unit": "usd", "better": "down",
@@ -192,8 +227,12 @@ SELECT m.id, m.organization_id AS org_id,
        m.meta->>'people_status' AS people_status,
        m.processing_state->'timings' AS timings,
        m.processing_state->'skipped' AS skipped,
+       m.meta->'final_timings' AS final_timings,
+       m.title, m.created_by IS NOT NULL AS has_recorder,
+       (SELECT o.name FROM organizations o WHERE o.id = m.organization_id) AS organization,
        (SELECT count(*) FROM meeting_participants p WHERE p.meeting_id = m.id) AS participants,
-       sp.speakers, sp.auto, sp.manual, sp.unnamed,
+       sp.speakers, sp.auto, sp.manual, sp.unnamed, sp.recorder_named,
+       tx.words, tx.top_words, tx.gaps,
        mi.id AS minutes_id, mi.status AS minutes_status, mi.generation_status,
        mi.versions, mi.human_versions,
        ta.tasks, ta.confirmed, ta.dismissed,
@@ -205,6 +244,8 @@ LEFT JOIN LATERAL (
            count(*) FILTER (WHERE s.name_source IN ('voz', 'dijo', 'ia')) AS auto,
            count(*) FILTER (WHERE s.display_name IS NOT NULL AND coalesce(s.name_source, 'manual') = 'manual') AS manual,
            count(*) FILTER (WHERE s.display_name IS NULL) AS unnamed,
+           count(*) FILTER (WHERE s.user_id = m.created_by
+               OR lower(s.display_name) = (SELECT lower(u.name) FROM users u WHERE u.id = m.created_by)) > 0 AS recorder_named,
            -- "Persona (2|5)(?![0-9])": las etiquetas de quienes ya tienen nombre.
            'Persona (' || string_agg(substring(s.label FROM '^Persona ([0-9]+)$'), '|')
                FILTER (WHERE s.display_name IS NOT NULL AND s.label ~ '^Persona [0-9]+$') || ')(?![0-9])' AS named
@@ -228,6 +269,20 @@ LEFT JOIN LATERAL (
            count(*) FILTER (WHERE t.text ~ sp.named) AS leftover_named
     FROM action_items t WHERE t.meeting_id = m.id AND t.source = 'ai'
 ) ta ON true
+-- Lo que se escuchó: palabras, las de quien más habló y los huecos sin texto
+-- (contra el final más tardío de lo anterior: los tramos se pisan).
+LEFT JOIN LATERAL (
+    SELECT sum(z.words) AS words, max(z.person_words) AS top_words,
+           count(*) FILTER (WHERE z.start_ms - z.before_end > {GAP_MS}) AS gaps
+    FROM (
+        SELECT t.start_ms,
+               coalesce(array_length(regexp_split_to_array(nullif(btrim(t.text), ''), '[[:space:]]+'), 1), 0) AS words,
+               sum(coalesce(array_length(regexp_split_to_array(nullif(btrim(t.text), ''), '[[:space:]]+'), 1), 0))
+                   OVER (PARTITION BY t.speaker_id) AS person_words,
+               max(t.end_ms) OVER (ORDER BY t.start_ms ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS before_end
+        FROM transcript_segments t WHERE t.meeting_id = m.id
+    ) z
+) tx ON true
 LEFT JOIN LATERAL (
     SELECT count(*) FILTER (WHERE u.content::text ~ {_ANY_LABEL}) AS leftover,
            count(*) FILTER (WHERE u.content::text ~ sp.named) AS leftover_named
@@ -343,6 +398,22 @@ def meeting_fact(row: dict) -> dict:
         acta_start = _number(timings.get("transcripcion"))
     has_minutes = row.get("minutes_id") is not None and (row.get("versions") or 0) > 0
     edited = has_minutes and (row.get("human_versions") or 0) > 0
+    seconds = row.get("seconds") or 0
+    words = int(row.get("words") or 0)
+    # Una sola voz: solo en reuniones largas y con texto (una charla corta de
+    # una persona sola es normal).
+    one_voice = None
+    if not empty and seconds >= ONE_VOICE_MIN_SECONDS and words >= ONE_VOICE_MIN_WORDS:
+        one_voice = (row.get("top_words") or 0) / words >= ONE_VOICE_SHARE
+    final_timings = _json(row.get("final_timings")) or {}
+    tail = _number(final_timings.get("cola"))
+    saved = _number(final_timings.get("guardado"))
+    # La búsqueda va aparte: un índice que no se armó no le cambia nada a quien
+    # mira el acta (25/11: OpenAI sin crédito marcaba "falló" el 100 %).
+    search_failed = any(item.startswith("embeddings:") and item != "embeddings:no_configurado" for item in skipped)
+    failed_steps = [
+        item.split(":", 1)[0] for item in skipped if item != "sin_transcript" and not item.startswith("embeddings:")
+    ]
     return {
         "id": row["id"],
         "at": row["at"],
@@ -371,7 +442,17 @@ def meeting_fact(row: dict) -> dict:
         "failed": row.get("status") == "failed"
         or row.get("people_status") == "failed"
         or row.get("generation_status") == "failed"
-        or any(item != "sin_transcript" for item in skipped),
+        or bool(failed_steps),
+        "failed_steps": failed_steps,
+        "search_failed": search_failed,
+        "one_voice": one_voice,
+        "gap": None if empty else (row.get("gaps") or 0) > 0,
+        "wpm": round(words / (seconds / 60), 1) if not empty and seconds >= 120 else None,
+        "t_tail": tail,
+        "t_after_tail": round(saved - tail, 1) if saved is not None and tail is not None else None,
+        "recorder_named": bool(row.get("recorder_named")) if row.get("has_recorder") and speakers else None,
+        "title": row.get("title"),
+        "organization": row.get("organization"),
         # Lo que se suma después, de las otras consultas.
         "renames": 0, "text_edits": 0, "regenerations": 0, "reassigns": 0, "wrong_auto": 0,
         "cost": 0.0, "changed": None, "ratings": [],
@@ -423,6 +504,8 @@ def summarize(facts: list[dict], merges: int = 0, groq_peak: int | None = None) 
     # Los corregidos ya no cuentan como automáticos: el total es la suma.
     guessed = sum(fact["auto"] + fact["wrong_auto"] for fact in facts)
     put("wrong_auto", _share(sum(fact["wrong_auto"] for fact in facts), guessed), guessed)
+    recorders = [fact["recorder_named"] for fact in facts if fact["recorder_named"] is not None]
+    put("recorder_named", _share(sum(1 for value in recorders if value), len(recorders)), len(recorders))
     put("leftover_named", _share(sum(1 for fact in heard if fact["leftover_named"]), len(heard)), len(heard))
     put("leftover_any", _share(sum(1 for fact in heard if fact["leftover_any"]), len(heard)), len(heard))
 
@@ -445,10 +528,16 @@ def summarize(facts: list[dict], merges: int = 0, groq_peak: int | None = None) 
     put("tasks_dismissed", _share(sum(fact["tasks_dismissed"] for fact in facts), tasks), tasks)
     put("text_edits", _mean([fact["text_edits"] for fact in heard]), len(heard))
 
+    for key in ("one_voice", "gap"):
+        known = [fact[key] for fact in facts if fact[key] is not None]
+        put(key, _share(sum(1 for value in known if value), len(known)), len(known))
+    rates = [fact["wpm"] for fact in facts if fact["wpm"] is not None]
+    put("wpm", _median(rates), len(rates))
+
     starts = [fact["acta_start"] for fact in facts if fact["acta_start"] is not None]
     put("acta_start", _median(starts), len(starts))
     put("acta_start_goal", _share(sum(1 for value in starts if value < ACTA_START_GOAL_SECONDS), len(starts)), len(starts))
-    for key in ("t_transcript", "t_minutes", "t_total"):
+    for key in ("t_tail", "t_after_tail", "t_transcript", "t_minutes", "t_total"):
         times = [fact[key] for fact in facts if fact[key] is not None]
         put(key, _median(times), len(times))
         if key == "t_total":
@@ -456,6 +545,7 @@ def summarize(facts: list[dict], merges: int = 0, groq_peak: int | None = None) 
 
     put("failed", _share(sum(1 for fact in facts if fact["failed"]), count), count)
     put("empty", _share(len(facts) - len(heard), count), count)
+    put("search_failed", _share(sum(1 for fact in facts if fact["search_failed"]), count), count)
     cost = sum(fact["cost"] for fact in facts)
     put("cost_meeting", round(cost / count, 3) if count else None, count)
     real = [fact for fact in facts if 0 < fact["seconds"] <= MAX_REAL_SECONDS]
@@ -492,6 +582,47 @@ def _bucket(start: datetime, end: datetime, label: str, facts, merges, groq) -> 
         ],
         **summarize(inside, merged, max(days) if days else None),
     }
+
+
+def meeting_problems(fact: dict) -> list[str]:
+    """Lo que conviene mirar de una reunión, en palabras: para cuando avisan de un problema."""
+    problems = []
+    if fact["failed"]:
+        steps = ", ".join(sorted(set(fact["failed_steps"])))
+        problems.append(f"Falló algún paso ({steps})" if steps else "Falló el procesamiento")
+    if fact["empty"]:
+        problems.append("Terminó sin transcripción")
+    if fact["one_voice"]:
+        problems.append("Se escucha a una sola persona")
+    if fact["gap"]:
+        problems.append(f"Tiene huecos de más de {GAP_MS // 1000} s sin texto")
+    if fact["acta_start"] is not None and fact["acta_start"] > SLOW_ACTA_SECONDS:
+        problems.append(f"El acta tardó {round(fact['acta_start'])} s en arrancar")
+    if fact["extra"] is not None and fact["extra"] >= EXTRA_PEOPLE_ALERT:
+        problems.append(f"{fact['extra']} personas más que las cargadas")
+    if fact["recorder_named"] is False:
+        problems.append("Quien grabó quedó sin nombre")
+    if any(not ok for ok, _ in fact["ratings"]):
+        reasons = sorted({RATING_REASONS.get(why, why) for ok, whys in fact["ratings"] if not ok for why in (whys or [])})
+        problems.append("Dijeron que no salió bien" + (f": {', '.join(reasons).lower()}" if reasons else ""))
+    return problems
+
+
+def review_list(facts: list[dict], since: datetime) -> list[dict]:
+    """Las reuniones recientes con algo para mirar, la más nueva primero."""
+    out = []
+    for fact in sorted(facts, key=lambda item: item["at"] or since, reverse=True):
+        if fact["at"] is None or fact["at"] < since:
+            continue
+        problems = meeting_problems(fact)
+        if problems:
+            out.append({
+                "id": str(fact["id"]), "at": fact["at"].isoformat(), "title": fact["title"],
+                "organization": fact.get("organization"), "minutes": round(fact["seconds"] / 60), "problems": problems,
+            })
+        if len(out) >= ALERTS_LIMIT:
+            break
+    return out
 
 
 def _day_label(day: date) -> str:
@@ -561,6 +692,7 @@ def build_report(facts: list[dict], merges: list[datetime], groq: dict[date, int
         "weeks": weeks,
         "days": days,
         "periods": periods,
+        "review": review_list(facts, at_midnight(now.date() - timedelta(days=DAYS - 1))),
         "thumbs_down_reasons": [
             {"key": key, "label": RATING_REASONS.get(key, key), "count": n} for key, n in reasons.most_common()
         ],

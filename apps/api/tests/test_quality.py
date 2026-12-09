@@ -128,6 +128,61 @@ def test_el_acta_arranca_cuando_terminan_los_nombres_y_se_mide_contra_el_objetiv
     assert values["samples"]["acta_start"] == 2
 
 
+def test_una_videollamada_sin_el_audio_de_la_llamada_se_ve():
+    # 20 minutos, una persona dice casi todo: el otro lado no se escuchó.
+    alone = quality.meeting_fact({"id": 1, "at": None, "seconds": 1200, "words": 2000, "top_words": 1900, "gaps": 3})
+    talk = quality.meeting_fact({"id": 2, "at": None, "seconds": 1200, "words": 2400, "top_words": 1200, "gaps": 0})
+    # Corta: una persona sola dictando una nota es normal, no se juzga.
+    short = quality.meeting_fact({"id": 3, "at": None, "seconds": 240, "words": 500, "top_words": 500})
+    empty = quality.meeting_fact({"id": 4, "at": None, "seconds": 1200, "skipped": ["sin_transcript"]})
+    assert (alone["one_voice"], talk["one_voice"], short["one_voice"], empty["one_voice"]) == (True, False, None, None)
+    assert (alone["gap"], talk["gap"], empty["gap"]) == (True, False, None)
+    values = quality.summarize([alone, talk, short, empty])
+    assert values["values"]["one_voice"] == 50 and values["samples"]["one_voice"] == 2
+    assert values["values"]["wpm"] == 120  # 100, 120 y 125
+    assert quality.meeting_problems(alone) == [
+        "Se escucha a una sola persona", "Tiene huecos de más de 90 s sin texto",
+    ]
+    assert quality.meeting_problems(talk) == []
+
+
+def test_la_busqueda_que_falla_no_cuenta_como_reunion_fallida():
+    search = quality.meeting_fact({"id": 1, "at": None, "skipped": ["embeddings:Error code: 429"]})
+    off = quality.meeting_fact({"id": 2, "at": None, "skipped": ["embeddings:no_configurado"]})
+    minutes = quality.meeting_fact({"id": 3, "at": None, "skipped": ["minutes:timeout"]})
+    assert (search["failed"], search["search_failed"]) == (False, True)
+    assert (off["failed"], off["search_failed"]) == (False, False)
+    assert minutes["failed"] and quality.meeting_problems(minutes) == ["Falló algún paso (minutes)"]
+    values = quality.summarize([search, off, minutes])["values"]
+    assert round(values["failed"]) == 33 and round(values["search_failed"]) == 33
+
+
+def test_quien_grabo_y_los_pasos_antes_del_acta():
+    named = quality.meeting_fact({"id": 1, "at": None, "speakers": 3, "has_recorder": True, "recorder_named": True,
+                                  "final_timings": {"cola": 6.5, "unir_voces": 8, "guardado": 9.5}})
+    nameless = quality.meeting_fact({"id": 2, "at": None, "speakers": 2, "has_recorder": True, "recorder_named": False,
+                                     "timings": {"nombres": 45}})
+    device = quality.meeting_fact({"id": 3, "at": None, "speakers": 2, "has_recorder": False})
+    assert (named["recorder_named"], nameless["recorder_named"], device["recorder_named"]) == (True, False, None)
+    assert (named["t_tail"], named["t_after_tail"]) == (6.5, 3.0)
+    values = quality.summarize([named, nameless, device])["values"]
+    assert values["recorder_named"] == 50 and values["t_tail"] == 6.5
+    assert quality.meeting_problems(nameless) == ["El acta tardó 45 s en arrancar", "Quien grabó quedó sin nombre"]
+
+
+def test_reuniones_para_revisar_las_recientes_con_algo_para_mirar():
+    now = datetime(2026, 12, 9, 12, tzinfo=UTC)
+    bad = quality.meeting_fact({"id": 1, "at": now - timedelta(days=1), "title": "Consejo", "seconds": 1800,
+                                "status": "failed"})
+    bad["ratings"] = [(False, ["texto"])]
+    fine = quality.meeting_fact({"id": 2, "at": now - timedelta(hours=2), "title": "Bien", "seconds": 600})
+    old = quality.meeting_fact({"id": 3, "at": now - timedelta(days=30), "title": "Vieja", "status": "failed"})
+    review = quality.review_list([old, fine, bad], now - timedelta(days=14))
+    assert [item["title"] for item in review] == ["Consejo"]
+    assert review[0]["problems"] == ["Falló el procesamiento", "Dijeron que no salió bien: transcribió mal"]
+    assert review[0]["minutes"] == 30
+
+
 def test_un_periodo_sin_reuniones_no_inventa_numeros():
     values = quality.summarize([])["values"]
     assert values["meetings"] == 0
@@ -316,3 +371,31 @@ def test_nombres_automaticos_corregidos_y_frases_pasadas_a_otra_persona(client):
     # Echo nombró a 2 (Laura por la voz, Mamá por la IA) y 1 estaba mal.
     assert values["wrong_auto"] == 50
     assert values["reassigns"] == 1
+
+
+def test_lo_que_se_escucho_sale_de_la_transcripcion(client):
+    """Palabras, quién dijo casi todo y huecos, contados en la base."""
+    admin = _superadmin(client)
+    owner = EchoTestUser(client, name="Sonia Prueba", org_name=f"Colegio {uuid.uuid4().hex[:4]}")
+    meeting = _finished(client, owner, "Videollamada sin la llamada")  # 30 minutos
+    me = _speaker(meeting, "Persona 1", "Sonia Prueba", "voz")
+    other = _speaker(meeting, "Persona 2")
+    # 19 frases de 15 palabras de Sonia, una de 10 del otro lado y un hueco de
+    # 3 minutos (tramos que se pisan no son hueco).
+    lines = [(me, i * 20_000, i * 20_000 + 25_000, " ".join(["palabra"] * 15)) for i in range(19)]
+    lines.append((other, 19 * 20_000 + 180_000, 19 * 20_000 + 190_000, "  sí, " + " ".join(["dale"] * 9) + "  "))
+    lines.append((other, 19 * 20_000 + 191_000, 19 * 20_000 + 192_000, "   "))
+    for seq, (speaker, start, end, text) in enumerate(lines):
+        _sql(
+            "INSERT INTO transcript_segments (id, meeting_id, organization_id, speaker_id, seq, start_ms, end_ms, text,"
+            " is_final, edited, created_at, updated_at)"
+            " VALUES (gen_random_uuid(), :m, :o, :s, :seq, :start, :end, :text, true, false, now(), now())",
+            m=meeting, o=owner.org_id, s=speaker, seq=seq, start=start, end=end, text=text,
+        )
+    report = _report(client, admin, org_id=owner.org_id)
+    week = _this_week(report)
+    assert (week["one_voice"], week["gap"], week["wpm"]) == (100, 100, 9.8)  # 295 palabras en 30 min
+    assert week["recorder_named"] == 100
+    (item,) = report["review"]
+    assert item["title"] == "Videollamada sin la llamada" and item["organization"].startswith("Colegio")
+    assert item["problems"] == ["Se escucha a una sola persona", "Tiene huecos de más de 90 s sin texto"]

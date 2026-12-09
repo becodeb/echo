@@ -31,6 +31,17 @@ interface Report {
   days: Bucket[];
   periods: Bucket[];
   thumbs_down_reasons: { key: string; label: string; count: number }[];
+  review: ReviewItem[];
+}
+
+/** Una reunión reciente con algo para mirar (services/quality.review_list). */
+interface ReviewItem {
+  id: string;
+  at: string;
+  title: string | null;
+  organization: string | null;
+  minutes: number;
+  problems: string[];
 }
 
 type View = "weeks" | "days" | "periods";
@@ -236,6 +247,37 @@ export function AdminCalidad() {
           </tbody>
         </table>
       </div>
+
+      <section className="rounded-3xl border border-ink-100 bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
+        <h2 className="text-[15px] font-semibold text-ink-900">Reuniones para revisar</h2>
+        <p className="mt-0.5 text-xs text-ink-500">
+          Las de los últimos 14 días con algo raro. Si avisan de un problema, buscala acá: dice qué se ve mal.
+        </p>
+        {data.review.length === 0 ? (
+          <p className="mt-3 text-sm text-ink-500">Ninguna: todas salieron sin nada para mirar.</p>
+        ) : (
+          <ul className="mt-3 divide-y divide-ink-100">
+            {data.review.map((item) => (
+              <li key={item.id} className="flex flex-wrap items-baseline gap-x-4 gap-y-1 py-2.5 text-sm">
+                <span className="w-28 shrink-0 tabular-nums text-ink-500">{changeDate(item.at)}</span>
+                <span className="min-w-48 flex-1">
+                  <span className="font-medium text-ink-900">{item.title || "Sin título"}</span>
+                  <span className="ml-1.5 text-xs text-ink-400">
+                    {[item.organization, `${item.minutes} min`, item.id.slice(0, 8)].filter(Boolean).join(" · ")}
+                  </span>
+                </span>
+                <span className="flex flex-wrap gap-1.5">
+                  {item.problems.map((problem) => (
+                    <span key={problem} className="rounded-full bg-amber-50 px-2 py-0.5 text-xs text-amber-800">
+                      {problem}
+                    </span>
+                  ))}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       {data.thumbs_down_reasons.length > 0 && (
         <section className="rounded-3xl border border-ink-100 bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
