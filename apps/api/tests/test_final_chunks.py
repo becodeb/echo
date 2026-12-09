@@ -200,6 +200,71 @@ def test_una_huella_floja_va_con_quien_mas_se_parece_y_no_crea_una_persona():
     assert len(prints) == 2
 
 
+def _relevo(new_voice: dict, again: bool = False) -> list[Chunk]:
+    """La mamá habla en los tres tramos; en el último, al terminar su primera frase, Scribe la renombra (speaker_4).
+
+    Con `again`, la que tenía la etiqueta vieja vuelve a hablar después: no es un relevo.
+    """
+    def mama_dice(start: int, text: str) -> list[SttWord]:
+        return _words(start, text, "speaker_1")
+
+    chunks = []
+    for i in range(3):
+        base = i * CHUNK_MS
+        words = (mama_dice(base + 1_000, f"en casa tramo {i} le cuesta dormirse")
+                 + _words(base + 20_000, f"docente tramo {i} en el cole trabajamos", "speaker_2")
+                 + _words(base + 40_000, f"directora tramo {i} los acompañamos", "speaker_3"))
+        voices = {"speaker_1": _voice(1), "speaker_2": _voice(2), "speaker_3": _voice(3)}
+        if i == 2:
+            # La mamá termina a los 3,7 s del tramo y speaker_4 arranca medio segundo después.
+            words += _words(base + 4_200, "y después a la noche se viene a mi cama", "speaker_4")
+            voices["speaker_4"] = new_voice
+            if again:
+                words += mama_dice(base + 120_000, "como les decía")
+        chunks.append(_chunk(i, base, base + CHUNK_MS, sorted(words, key=lambda w: w.start_ms), voices))
+    return chunks
+
+
+def test_quien_scribe_renombra_a_mitad_de_la_reunion_sigue_siendo_la_misma_persona():
+    # 4/12, producción: la misma mamá en dos etiquetas desde un momento (Scribe
+    # la renombró), dos personas que nunca hablan a la vez: la segunda arranca
+    # al segundo de que la primera termina y la primera no vuelve.
+    chunks = _relevo(_voice(1, 0.3, rng=np.random.default_rng(21)))
+    mappings, prints = link_voices(chunks)
+    assert mappings[2]["speaker_4"] == mappings[2]["speaker_1"] == mappings[0]["speaker_1"]
+    assert len({p for m in mappings for p in m.values()}) == 3 and len(prints) == 3
+    words, _ = stitch_words(chunks)
+    assert "le cuesta dormirse y después a la noche se viene a mi cama" in _speakers_by_text(words)[mappings[0]["speaker_1"]]
+
+
+def test_un_relevo_con_otra_voz_es_otra_persona():
+    # Alguien que empieza a hablar justo cuando la mamá deja, pero con la voz
+    # más parecida a la de otra persona de la reunión: no se junta con la mamá.
+    chunks = _relevo(_voice(2, 0.3, rng=np.random.default_rng(22)))
+    mappings, _ = link_voices(chunks)
+    assert mappings[2]["speaker_4"] != mappings[2]["speaker_1"]
+
+
+def test_si_la_primera_vuelve_a_hablar_no_es_un_relevo():
+    chunks = _relevo(_voice(1, 0.3, rng=np.random.default_rng(21)), again=True)
+    mappings, _ = link_voices(chunks)
+    assert mappings[2]["speaker_4"] != mappings[2]["speaker_1"]
+
+
+def test_con_dos_personas_un_relevo_no_alcanza():
+    # Con dos personas no hay "la voz más parecida": quien llega cuando la
+    # otra se va puede ser cualquiera.
+    chunks = [
+        _chunk(0, 0, CHUNK_MS, _words(1_000, "buenas tardes", "speaker_1") + _words(9_000, "me tengo que ir", "speaker_1"),
+               {"speaker_1": _voice(1)}),
+        _chunk(1, CHUNK_MS, 2 * CHUNK_MS, _words(CHUNK_MS + 1_000, "chau", "speaker_1")
+               + _words(CHUNK_MS + 3_000, "hola llegué recién", "speaker_2"),
+               {"speaker_1": _voice(1), "speaker_2": _voice(1, 0.3, rng=np.random.default_rng(23))}),
+    ]
+    mappings, _ = link_voices(chunks)
+    assert mappings[1]["speaker_2"] != mappings[1]["speaker_1"]
+
+
 def test_sin_ninguna_huella_no_se_adivina():
     chunks = [
         _chunk(0, 0, CHUNK_MS, _words(0, "hola", "speaker_1") + _words(2_000, "chau", "speaker_2"), {}),

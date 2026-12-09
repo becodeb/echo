@@ -117,6 +117,16 @@ MERGE_ALONE = 0.85
 SIMILAR_CENTERED = -0.10
 SIMILAR_ALONE = 0.85
 ITERATIONS = 20
+# El relevo: una persona deja de hablar para siempre y en menos de esto
+# aparece otra que no había hablado. Medido el 4/12 con las reuniones de
+# producción desde el 16/11: 10 relevos así en 45 reuniones, casi siempre en
+# un corte (de tramo, de un pedazo de la cola o del tramo adelantado de 75 s),
+# y leyendo lo que dicen, en 6 la nueva sigue la frase o el tema de la
+# anterior: es la misma persona con otra etiqueta. Por eso el relevo solo no
+# alcanza (en 2 eran dos personas distintas): además la voz de la nueva tiene
+# que parecerse más a la de quien dejó de hablar que a la de cualquier otra.
+HANDOFF_MS = 5000
+HANDOFF_OVERLAP_MS = 500
 
 # ── La cola, al tocar "Finalizar" ────────────────────────────────
 # Cuánto tarda Scribe según el audio (scribe_v3, 19/11, bench/finish_bench.py):
@@ -838,6 +848,59 @@ def _people(raw: np.ndarray, weights: np.ndarray, chunk_of: list[int], solid: li
     return merged if len(merged) == len(groups) else _settle(raw, weights, by_chunk, merged)
 
 
+def _join_handoffs(
+    chunks: list[Chunk], mappings: list[dict[str, str]], nodes: list[tuple], raw: np.ndarray, weights: np.ndarray,
+) -> list[tuple[str, str]]:
+    """Junta a quien aparece justo cuando otra persona deja de hablar para siempre, si su voz es la de esa.
+
+    Una persona con otra etiqueta a partir de un momento (Scribe la renombró en
+    un tramo o en un pedazo de la cola) queda como dos que nunca hablan a la
+    vez: la segunda arranca a los pocos segundos de que la primera termina y la
+    primera no vuelve a hablar. Hace falta además que, entre todas las personas
+    de la reunión, la voz de la nueva se parezca más a la de esa (sin lo común
+    de la reunión, como en `link_voices`). Con dos personas no hay "más
+    parecida" que valga: no se toca. Cambia `mappings`; devuelve (quién, con quién).
+    """
+    joined: list[tuple[str, str]] = []
+    while True:
+        span: dict[str, list[int]] = {}
+        for chunk, mapping in zip(chunks, mappings, strict=True):
+            for word in chunk.words:
+                person = mapping.get(word.speaker) if word.speaker else None
+                if person is None:
+                    continue
+                seen = span.setdefault(person, [word.start_ms, word.end_ms])
+                seen[0] = min(seen[0], word.start_ms)
+                seen[1] = max(seen[1], word.end_ms)
+        members: dict[str, list[int]] = {}
+        for i, (position, label, *_) in enumerate(nodes):
+            person = mappings[position].get(label)
+            if person in span:
+                members.setdefault(person, []).append(i)
+        people = list(members)
+        if len(people) < 3:
+            return joined
+        vectors = _speaker_parts(raw, weights, [members[p] for p in people])
+        centroids = {p: _centroid(vectors, weights, members[p]) for p in people}
+        best = None
+        for new in people:
+            for old in people:
+                gap = span[new][0] - span[old][1]
+                if old == new or not -HANDOFF_OVERLAP_MS <= gap <= HANDOFF_MS:
+                    continue
+                nearest = max((p for p in people if p != new), key=lambda p: float(centroids[new] @ centroids[p]))
+                if nearest == old and (best is None or gap < best[0]):
+                    best = (gap, old, new)
+        if best is None:
+            return joined
+        _, old, new = best
+        for mapping in mappings:
+            for label, person in mapping.items():
+                if person == new:
+                    mapping[label] = old
+        joined.append((new, old))
+
+
 def _nearest_label(words: list[SttWord], label: str, known: dict[str, str]) -> str | None:
     """La persona (ya resuelta) que habló más cerca en el tiempo de `label`."""
     mine = [word for word in words if word.speaker == label]
@@ -869,6 +932,10 @@ def link_voices(chunks: list[Chunk]) -> tuple[list[dict[str, str]], dict[str, np
     suelta, o un invento de ElevenLabs) con quien habló pegado a ellas: no
     crean personas. Hasta el 19/11 cada una era una persona nueva, y en
     producción había reuniones con "Persona 8" de una sola palabra.
+
+    Al final, un relevo (alguien deja de hablar para siempre y otra etiqueta
+    arranca en menos de 5 s, con la voz más parecida a la suya) es la misma
+    persona: Scribe la renombró en un corte (`_join_handoffs`).
     """
     labels_of = [_order(chunk.words) for chunk in chunks]
     nodes = [
@@ -924,6 +991,10 @@ def link_voices(chunks: list[Chunk]) -> tuple[list[dict[str, str]], dict[str, np
                 person = f"x{extra}"
                 extra += 1
             mappings[position][label] = person
+    solid_of = {f"p{person}": list(group) for person, group in enumerate(groups)}
+    if nodes:
+        for new, old in _join_handoffs(chunks, mappings, nodes, raw, weights):
+            solid_of.setdefault(old, []).extend(solid_of.pop(new, []))
     # Numeración final en orden de aparición: speaker_0, speaker_1...
     order: dict[str, str] = {}
     for position, labels in enumerate(labels_of):
@@ -934,9 +1005,9 @@ def link_voices(chunks: list[Chunk]) -> tuple[list[dict[str, str]], dict[str, np
     final = [{label: order[person] for label, person in mapping.items()} for mapping in mappings]
     # La huella de cada persona para "Mi voz": cruda, como las muestras.
     prints: dict[str, np.ndarray] = {}
-    for person, group in enumerate(groups):
-        if f"p{person}" in order:
-            prints[order[f"p{person}"]] = _centroid(raw, weights, group).astype(np.float32)
+    for person, group in solid_of.items():
+        if person in order and group:
+            prints[order[person]] = _centroid(raw, weights, group).astype(np.float32)
     return final, prints
 
 
