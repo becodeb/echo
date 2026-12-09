@@ -94,6 +94,12 @@ CHANGES: list[dict] = [
         "detail": "Quien grabó queda con su nombre: por su voz (mismo umbral que para sugerir) o porque la IA "
         "reconoce que es quien abre y conduce. Se guarda cuánto tarda cada paso antes del acta.",
     },
+    {
+        "at": "2026-12-09T15:14:00-03:00",
+        "title": "Relevos en los cortes y más mediciones",
+        "detail": "Si una persona queda con dos nombres en un corte del audio y la voz no deja dudas, se unen. El medidor suma lo que "
+        "se escuchó, los pasos antes del acta y las reuniones para revisar; la búsqueda ya no cuenta como reunión fallida.",
+    },
 ]
 
 # better: "down" = menos es mejor, "up" = más es mejor, None = solo contexto.
