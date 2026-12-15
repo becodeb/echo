@@ -3,6 +3,8 @@
 "The meeting ends. Echo remembers."
 """
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -17,7 +19,21 @@ log = logging.getLogger("echo")
 
 settings = get_settings()
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """Arranque de la API: corre cada hook de `_STARTUP` en orden.
+
+    Reemplaza a `@app.on_event("startup")`, que FastAPI deprecó. Los hooks
+    son funciones de este módulo; ninguno puede impedir que la API levante.
+    """
+    for hook in _STARTUP:
+        await hook()
+    yield
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="Echo API",
     version="0.1.0",
     docs_url="/api/docs" if not settings.is_production else None,
@@ -46,7 +62,9 @@ async def security_headers(request: Request, call_next):
 
 @app.get("/api/health")
 async def health():
-    return {"status": "ok", "service": "echo-api"}
+    from .services.singleton import status as singleton_status
+
+    return {"status": "ok", "service": "echo-api", **singleton_status()}
 
 
 # Routers
@@ -55,64 +73,100 @@ from .routers import auth  # noqa: E402
 app.include_router(auth.router)
 
 
-def _include_optional_routers() -> None:
-    """Routers que se agregan a medida que se implementan."""
-    from importlib import import_module
+# Todos los routers, importados de forma explícita. Antes se montaban en un
+# loop con `except ModuleNotFoundError: continue`, que se tragaba en silencio
+# un router inexistente (`insights`) y también una dependencia faltante
+# *dentro* de un router: un pedazo entero de la API podía desaparecer sin un
+# solo log. Ahora un import roto hace fallar el arranque y el CI.
+from .routers import (  # noqa: E402
+    admin,
+    admin_billing,
+    admin_moves,
+    admin_users,
+    agenda,
+    attachments,
+    auth_google,
+    billing,
+    chat,
+    comments,
+    contact,
+    device_stream,
+    devices,
+    drive,
+    exports,
+    external,
+    families,
+    feedback,
+    imports,
+    internal_groups,
+    levels,
+    live,
+    meetings,
+    memory,
+    minutes,
+    my_drive,
+    my_voice,
+    notifications,
+    orgs,
+    password_reset,
+    people,
+    projects,
+    quality,
+    recordings,
+    reports,
+    search,
+    settings_ai,
+    sharing,
+    tasks,
+    transcript,
+)
 
-    for name in (
-        "auth_google",
-        "admin",
-        "admin_billing",
-        "billing",
-        "families",
-        "attachments",
-        "drive",
-        "reports",
-        "orgs",
-        "levels",
-        "meetings",
-        "live",
-        "transcript",
-        "insights",
-        "minutes",
-        "chat",
-        "projects",
-        "tasks",
-        "people",
-        "search",
-        "devices",
-        "device_stream",
-        "settings_ai",
-        "sharing",
-        "comments",
-        "notifications",
-        "imports",
-        "exports",
-        "memory",
-        "internal_groups",
-        "my_drive",
-        "recordings",
-        "my_voice",
-        "contact",
-        "password_reset",
-        "external",
-        "agenda",
-        "admin_users",
-        "admin_moves",
-        "feedback",
-        "quality",
-    ):
-        try:
-            module = import_module(f".routers.{name}", package="echo_api")
-        except ModuleNotFoundError:
-            continue
-        app.include_router(module.router)
+ROUTERS = (
+    auth_google,
+    admin,
+    admin_billing,
+    billing,
+    families,
+    attachments,
+    drive,
+    reports,
+    orgs,
+    levels,
+    meetings,
+    live,
+    transcript,
+    minutes,
+    chat,
+    projects,
+    tasks,
+    people,
+    search,
+    devices,
+    device_stream,
+    settings_ai,
+    sharing,
+    comments,
+    notifications,
+    imports,
+    exports,
+    memory,
+    internal_groups,
+    my_drive,
+    recordings,
+    my_voice,
+    contact,
+    password_reset,
+    external,
+    agenda,
+    admin_users,
+    admin_moves,
+    feedback,
+    quality,
+)
+for _module in ROUTERS:
+    app.include_router(_module.router)
 
 
-_include_optional_routers()
-
-
-@app.on_event("startup")
 async def _start_recordings_cleanup() -> None:
     """Borra cada media hora las grabaciones vencidas (services/recording.py).
 
@@ -126,7 +180,6 @@ async def _start_recordings_cleanup() -> None:
         spawn(cleanup_loop(), name="recordings-cleanup")
 
 
-@app.on_event("startup")
 async def _start_drafts_cleanup() -> None:
     """Borra cada hora los borradores que nunca arrancaron (services/drafts.py)."""
     from .services.background import spawn
@@ -136,7 +189,6 @@ async def _start_drafts_cleanup() -> None:
         spawn(cleanup_loop(), name="drafts-cleanup")
 
 
-@app.on_event("startup")
 async def _start_people_retry() -> None:
     """Reintenta cada 15 min la separación de personas que quedó pendiente
     porque ElevenLabs falló (services/diarization.py)."""
@@ -147,7 +199,6 @@ async def _start_people_retry() -> None:
         spawn(retry_loop(), name="people-retry")
 
 
-@app.on_event("startup")
 async def _start_final_prepass() -> None:
     """Transcribe de a 5 minutos las reuniones que se están grabando, para que
     al finalizar falte poco (services/final_chunks.py)."""
@@ -158,7 +209,6 @@ async def _start_final_prepass() -> None:
         spawn(prepass_loop(), name="final-prepass")
 
 
-@app.on_event("startup")
 async def _warm_up_voiceprint() -> None:
     """Carga el modelo de huellas de voz al arrancar (services/voiceprint.py)."""
     import asyncio
@@ -170,7 +220,6 @@ async def _warm_up_voiceprint() -> None:
         spawn(asyncio.to_thread(warm_up), name="voiceprint-warm-up")
 
 
-@app.on_event("startup")
 async def _start_voice_reminder() -> None:
     """Recuerda en la campanita, cada 3 días, grabar "Mi voz" a quien no la
     tiene (services/voice_reminder.py)."""
@@ -181,7 +230,6 @@ async def _start_voice_reminder() -> None:
         spawn(reminder_loop(), name="voice-reminder")
 
 
-@app.on_event("startup")
 async def _sync_superadmins() -> None:
     """Aplica SUPERADMIN_EMAILS sobre los usuarios existentes.
 
@@ -220,91 +268,37 @@ async def _sync_superadmins() -> None:
         log.exception("no se pudo sincronizar la lista de superadmins")
 
 
-# Cuánto puede llevar un trabajo antes de darlo por muerto.
-#
-# El número está del lado generoso a propósito. Un pipeline post-reunión con un
-# transcript largo y un LLM lento (resumen jerárquico + verificación de citas,
-# reintentos incluidos) puede tardar bastante; y sobre todo: este hook corre al
-# arrancar, o sea que puede haber OTRA instancia de la API viva procesando esa
-# misma reunión mientras ésta levanta. Con un umbral corto le mataríamos
-# trabajo en curso a un proceso sano. 3 horas es varias veces el peor caso
-# medido y sigue siendo infinitamente menos que "para siempre", que es lo que
-# pasa hoy cuando nadie limpia estos estados.
-STALE_JOB_HOURS = 3
+async def _start_jobs_sweep() -> None:
+    """Rescata los trabajos que cortó un reinicio (services/jobs.py).
 
-_STALE_MINUTES_MESSAGE = (
-    "La generación quedó interrumpida (probablemente el servidor se reinició en el medio). "
-    "No se perdió nada del contenido de la reunión: tocá «Regenerar» para volver a intentarlo."
-)
-_STALE_MEETING_MESSAGE = (
-    "El procesamiento quedó interrumpido (probablemente el servidor se reinició en el medio). "
-    "La transcripción está guardada; se puede volver a procesar la reunión."
-)
-
-
-@app.on_event("startup")
-async def _fail_stale_jobs() -> None:
-    """Cierra los trabajos que quedaron colgados por un reinicio.
-
-    "generating" y "processing" son estados que sólo termina la tarea que los
-    empezó. Si la API se cae en el medio, no queda nadie que los toque nunca
-    más: el acta se queda en "generando" y la UI le hace polling cada 3
-    segundos hasta el fin de los tiempos (MeetingDetail.tsx), y la reunión se
-    queda en "processing", que es justo el estado que `finish_meeting` rechaza
-    con 409 — o sea que desde la interfaz no hay forma de recuperarla.
-
-    Nunca puede impedir que la API levante: si esto falla, se loguea y sigue.
+    Corre al arrancar y cada 5 minutos: una reunión que quedó en "processing"
+    sin latido se vuelve a procesar sola una vez, y un acta en "generating"
+    pasa a "failed" con "Regenerar". En tests se llama a mano.
     """
-    try:
-        from datetime import UTC, datetime, timedelta
+    from .services.background import spawn
+    from .services.jobs import sweep_loop
 
-        from sqlalchemy import or_, update
+    if settings.echo_env != "test":
+        spawn(sweep_loop(), name="jobs-sweep")
 
-        from .db import SessionLocal
-        from .models import Meeting, Minutes
 
-        cutoff = datetime.now(UTC) - timedelta(hours=STALE_JOB_HOURS)
-        async with SessionLocal() as db:
-            stale_minutes = await db.execute(
-                update(Minutes)
-                .where(
-                    Minutes.generation_status == "generating",
-                    # generation_started_at se escribía en dos lugares y no lo
-                    # leía nadie: existe exactamente para esto. NULL cuenta como
-                    # vencido — un "generating" sin fecha de arranque es de una
-                    # fila vieja y no hay forma de saber si sigue viva, y
-                    # dejarla colgada es peor que pedir un reintento.
-                    or_(
-                        Minutes.generation_started_at < cutoff,
-                        Minutes.generation_started_at.is_(None),
-                    ),
-                )
-                .values(generation_status="failed", generation_error=_STALE_MINUTES_MESSAGE)
-            )
-            stale_meetings = await db.execute(
-                update(Meeting)
-                .where(
-                    Meeting.status == "processing",
-                    # Meeting no tiene un `processing_started_at`. Se usa
-                    # updated_at (TimestampMixin) y no ended_at justamente
-                    # porque NO es fijo: el pipeline reescribe processing_state
-                    # en cada etapa (pipeline._set_stage), así que mientras algo
-                    # avance el reloj se corre solo y el trabajo vivo queda a
-                    # salvo. Si el proceso murió, nadie lo vuelve a tocar y la
-                    # fila envejece sola hasta vencer.
-                    Meeting.updated_at < cutoff,
-                )
-                .values(
-                    status="failed",
-                    processing_state={"stage": "failed", "error": _STALE_MEETING_MESSAGE},
-                )
-            )
-            await db.commit()
-        if stale_minutes.rowcount or stale_meetings.rowcount:
-            log.info(
-                "trabajos vencidos cerrados al arrancar: %s actas, %s reuniones",
-                stale_minutes.rowcount,
-                stale_meetings.rowcount,
-            )
-    except Exception:
-        log.exception("no se pudieron cerrar los trabajos colgados")
+async def _start_singleton_check() -> None:
+    """Avisa si hay más de un proceso de Echo vivo (services/singleton.py)."""
+    from .services.background import spawn
+    from .services.singleton import hold_lock_forever
+
+    if settings.echo_env != "test":
+        spawn(hold_lock_forever(), name="singleton-lock")
+
+
+_STARTUP = (
+    _sync_superadmins,
+    _start_singleton_check,
+    _start_jobs_sweep,
+    _start_recordings_cleanup,
+    _start_drafts_cleanup,
+    _start_people_retry,
+    _start_final_prepass,
+    _warm_up_voiceprint,
+    _start_voice_reminder,
+)

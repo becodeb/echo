@@ -23,6 +23,7 @@ import { Select } from "../components/Select";
 import { TaskAssignee } from "../components/TaskAssignee";
 import { MeetingStaff } from "../components/PeoplePicker";
 import { MeetingRating } from "../components/MeetingRating";
+import { ReprocessBanner } from "../components/ReprocessBanner";
 import { ActaNumberCard, GenerateActaModal } from "../components/ActaNumber";
 import { LEVELS, LEVEL_LABEL, useMyAccess, type Level } from "../state/access";
 import { insightsQuery, meetingQuery, summaryQuery, transcriptQuery, type TranscriptPage } from "../lib/prefetch";
@@ -146,6 +147,7 @@ export default function MeetingDetail() {
           {!internal && meeting.meta?.intersede && <Badge tone="sky">Intersede</Badge>}
           {!internal && <ActaChip meetingId={meeting.id} onOpen={() => selectTab("minutes")} />}
         </div>
+        <ReprocessBanner meeting={meeting} />
         {!internal && <MeetingStaff meeting={meeting} />}
         {!internal && !classifying && <FamilySuggestion meeting={meeting} onPick={() => setClassifying(true)} />}
         {!internal && <ClassificationPanel meetingId={meeting.id} editing={classifying} onClose={() => setClassifying(false)} />}

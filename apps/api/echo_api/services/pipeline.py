@@ -128,9 +128,12 @@ async def announce_ready(meeting_id: uuid.UUID, what: str) -> None:
 
 
 async def run_finalize_pipeline(meeting_id_str: str) -> None:
+    from .jobs import heartbeat
+
     meeting_id = uuid.UUID(meeting_id_str)
     try:
-        await _run(meeting_id)
+        async with heartbeat(meeting_id, "meeting"):
+            await _run(meeting_id)
     except Exception as exc:
         log.exception("pipeline fallo meeting=%s", meeting_id)
         async with SessionLocal() as db:

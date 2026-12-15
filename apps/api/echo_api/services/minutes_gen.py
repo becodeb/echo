@@ -297,8 +297,11 @@ async def generate_minutes(meeting_id: uuid.UUID, provider: LLMProvider, instruc
     Corre como BackgroundTask, o sea que nadie está esperando el resultado: si
     revienta y no lo anotamos, la falla no existe para nadie.
     """
+    from .jobs import heartbeat
+
     try:
-        await _generate_minutes(meeting_id, provider, instructions)
+        async with heartbeat(meeting_id, "minutes"):
+            await _generate_minutes(meeting_id, provider, instructions)
     except Exception as exc:  # noqa: BLE001 - cualquier falla tiene que quedar registrada
         log.exception("falló la generación del acta de %s", meeting_id)
         await _set_generation_state(meeting_id, "failed", friendly_generation_error(exc))

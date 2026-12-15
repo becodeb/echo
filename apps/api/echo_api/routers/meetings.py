@@ -794,6 +794,33 @@ async def finish_meeting(
     return await get_meeting(meeting_id, ctx, db)
 
 
+@router.post("/{meeting_id}/reprocess", response_model=MeetingOut)
+async def reprocess_meeting(
+    meeting_id: uuid.UUID,
+    background: BackgroundTasks,
+    ctx: OrgContext = Depends(get_org_context),
+    db: AsyncSession = Depends(get_db),
+):
+    """Vuelve a correr el pipeline de una reunión que quedó en "failed".
+
+    Sin esto, una reunión que falló (o que cortó un reinicio) no tenía arreglo
+    desde la interfaz: `finish` sólo acepta reuniones activas. El transcript
+    está guardado, así que se puede procesar de nuevo sin perder nada.
+    """
+    meeting = await get_meeting_or_404(meeting_id, ctx, db)
+    if not can_edit_meeting(ctx, meeting):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Sin permiso")
+    if meeting.status != "failed":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Sólo se puede volver a procesar una reunión que falló")
+    meeting.status = "processing"
+    meeting.processing_state = {"stage": "queued", "progress": 0}
+    await audit(db, ctx.org_id, ctx.user.id, "meeting.reprocess", "meeting", str(meeting.id))
+    await db.commit()
+    await live_bus.publish(str(meeting.id), {"type": "status", "status": "processing"})
+    background.add_task(run_finalize_pipeline, str(meeting.id))
+    return await get_meeting(meeting_id, ctx, db)
+
+
 # ── Marcadores durante la reunión ────────────────────────────────
 
 
