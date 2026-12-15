@@ -1,5 +1,12 @@
 # Echo: plan de correcciones (privacidad, plata, landing, app)
 
+> **Documento histórico.** Es el plan con el que se hizo el trabajo y ya está
+> implementado. Algunos datos cambiaron después (por ejemplo, la IA de actas
+> hoy es Claude, no OpenAI, y el repo es `becodeb/echo`). Lo que vale hoy está
+> en el README y en el código; esto queda por las decisiones y su porqué, que
+> el código cita.
+
+
 Escrito el 1/10/2026 para que una sesión nueva lo implemente sin contexto
 previo. **Lo que se haga acá va a producción**: commits chicos con tests,
 `main` limpio, y **confirmar con Bauti (el dueño) antes de cada deploy**. Si una

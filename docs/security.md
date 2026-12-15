@@ -13,8 +13,12 @@
 | Mi voz (biometría) | `user_voice_samples`: la muestra (WAV, hasta 10 s) y su huella (`sample_embedding`, `embedding`, 256 floats de WeSpeaker ResNet34). La graba la propia persona con consentimiento explícito; la huella se calcula en el servidor (`services/voiceprint.py`, ONNX en CPU), nunca sale a terceros. Se compara con la de cada persona que habló después de la pasada final; "Mejorar con mis reuniones" (§7.4, `services/voice_learning.py`) promedia la huella con la voz de la persona en las reuniones donde se sabe con seguridad que habló (alguien la nombró a mano y la voz no lo contradice, o la voz coincide de sobra): `voice_learnings`, un vector por reunión, las últimas 9; nunca de reuniones con menores. Apagarlo borra esos vectores y vuelve a la muestra. De quien no grabó su voz no se guarda huella, con una excepción acotada: `speakers.voice_print` guarda hasta 7 días el vector (sin lo común de la sala; nunca audio) de las personas sin nombre que podrían ser alguien con muestra y la opción prendida, para poder aprender si la nombran después; se borra al nombrarla, al borrar la reunión o a los 7 días. Borrar Mi voz o la cuenta borra todo. |
 
 
-> `SpeakerProfile` (tabla `speaker_profiles`) sigue sin usarse: Mi voz vive
-> en `user_voice_samples`.
+> La tabla vieja `speaker_profiles`, que nunca se usó, se borró en la
+> migración 0041: Mi voz vive en `user_voice_samples`.
+
+Los backups diarios de la base salen cifrados con gpg (`BACKUP_PASSPHRASE`)
+antes de dejar la VM y se guardan 30 días en un bucket privado de Cloudflare
+R2 ([backups.md](backups.md)).
 
 ## Autenticación y sesiones
 
