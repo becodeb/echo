@@ -1,9 +1,9 @@
 import { useState, type ReactNode } from "react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api } from "../api/client";
+import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
+import { api, apiDownload } from "../api/client";
 import type { ReportOut } from "../api/types";
 import { Select } from "../components/Select";
-import { Badge, Card, EmptyState, Spinner } from "../components/ui";
+import { Badge, Button, Card, EmptyState, Spinner } from "../components/ui";
 
 /**
  * Reportes por organización.
@@ -76,6 +76,10 @@ export default function Reports() {
     placeholderData: keepPreviousData,
   });
 
+  const csv = useMutation({
+    mutationFn: () => apiDownload(`/api/reports/overview.csv?date_from=${dateFrom}`, "reporte-echo.csv"),
+  });
+
   const header = (
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
@@ -86,13 +90,31 @@ export default function Reports() {
           </p>
         )}
       </div>
-      <Select
-        ariaLabel="Período"
-        value={String(months)}
-        onChange={(next) => setMonths(Number(next))}
-        options={PERIODS}
-        className="w-48"
-      />
+      <div className="flex flex-wrap items-center gap-2">
+        <Select
+          ariaLabel="Período"
+          value={String(months)}
+          onChange={(next) => setMonths(Number(next))}
+          options={PERIODS}
+          className="w-48"
+        />
+        {data && data.totals.meetings > 0 && (
+          <>
+            <Button variant="soft" disabled={csv.isPending} onClick={() => csv.mutate()} title="Para abrir en Excel">
+              {csv.isPending ? <Spinner /> : "CSV"}
+            </Button>
+            <a
+              href={`/reports/print?from=${dateFrom}&print=1`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex min-h-10 items-center rounded-full bg-ink-100 px-4 py-2 text-sm font-medium text-ink-800 hover:bg-ink-200"
+            >
+              PDF
+            </a>
+          </>
+        )}
+      </div>
+      {csv.isError && <p className="w-full text-xs text-red-600">{(csv.error as Error).message}</p>}
     </div>
   );
 

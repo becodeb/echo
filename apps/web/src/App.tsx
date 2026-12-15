@@ -55,6 +55,7 @@ const loadLanding = () => import("./pages/Landing");
 const Landing = lazy(loadLanding);
 const loadActaPrint = () => import("./pages/ActaPrint");
 const ActaPrint = lazy(loadActaPrint);
+const ReportPrint = lazy(() => import("./pages/ReportPrint"));
 const loadChooseLevel = () => import("./pages/ChooseLevel");
 const ChooseLevel = lazy(loadChooseLevel);
 const loadPlans = () => import("./pages/Plans");
@@ -185,6 +186,17 @@ export default function App() {
     return (
       <Suspense fallback={<FullLoader />}>
         <ChooseLevel />
+      </Suspense>
+    );
+  }
+
+  // La hoja del reporte para imprimir o guardar como PDF, también sin marco.
+  if (location.pathname === "/reports/print") {
+    return (
+      <Suspense fallback={<FullLoader />}>
+        <Routes>
+          <Route path="/reports/print" element={<ReportPrint />} />
+        </Routes>
       </Suspense>
     );
   }
