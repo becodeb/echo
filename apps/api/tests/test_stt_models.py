@@ -101,7 +101,7 @@ SCRIBE_PAYLOAD = {
 
 
 def test_elevenlabs_takes_the_working_audio_as_raw_pcm(monkeypatch):
-    """Los pedazos de la cola van en PCM, sin pasar por ffmpeg (services/final_chunks.py)."""
+    """Los pedazos de la cola van en PCM, sin pasar por ffmpeg (services/final_chunks/)."""
     provider = get_stt_provider("elevenlabs", "k")
     _run(monkeypatch, SCRIBE_PAYLOAD, provider.transcribe_file(bytes(3200), "cola-0-0-100.pcm", "es"))
     assert _Capture.sent[0]["file_format"] == "pcm_s16le_16"

@@ -258,7 +258,7 @@ async def resolve(
     """Nombres de las personas de la reunión. Nunca corta la pasada final.
 
     `prints`: la huella de cada persona, si ya se sacó al unir los tramos
-    (services/final_chunks.py); si no, se saca acá con hasta 30 s de cada una.
+    (services/final_chunks/); si no, se saca acá con hasta 30 s de cada una.
     `voices`: si se pasa, se llena con las voces de las que "Mi voz" puede
     aprender (services/voice_learning.py: `notes`).
     """

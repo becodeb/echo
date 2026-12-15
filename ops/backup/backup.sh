@@ -4,6 +4,8 @@
 #   backup.sh loop   espera hasta BACKUP_HOUR (hora local de TZ) y hace un
 #                    backup por día, para siempre. Es lo que corre el servicio.
 #   backup.sh once   hace un backup ahora y sale (para probar o forzar uno).
+#   backup.sh health sale con error si el último backup falló o si el más
+#                    nuevo tiene más de 26 h (lo usa el healthcheck).
 #
 # Cada backup es un `pg_dump -Fc` (comprimido). Si hay BACKUP_PASSPHRASE se
 # cifra con gpg (AES256) antes de salir del contenedor. Se guarda en el volumen
@@ -19,6 +21,9 @@ BACKUP_DIR=/backups
 BACKUP_HOUR="${BACKUP_HOUR:-3}"
 BACKUP_RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-30}"
 BACKUP_KEEP_LOCAL="${BACKUP_KEEP_LOCAL:-7}"
+
+STATUS_OK="$BACKUP_DIR/.last_ok"
+STATUS_FAILED="$BACKUP_DIR/.last_failed"
 
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') backup: $*"; }
 
@@ -62,6 +67,23 @@ run_once() {
   else
     log "AVISO: R2 sin configurar; el backup quedó sólo en el volumen local de la VM"
   fi
+  date '+%s' > "$STATUS_OK"
+  rm -f "$STATUS_FAILED"
+}
+
+health() {
+  if [ -f "$STATUS_FAILED" ]; then
+    echo "el último backup falló: $(cat "$STATUS_FAILED")"
+    return 1
+  fi
+  newest=$(ls -1t "$BACKUP_DIR"/echo_*.dump* 2>/dev/null | head -n 1)
+  # Volumen nuevo sin ningún backup todavía: el primero sale a BACKUP_HOUR.
+  [ -z "$newest" ] && return 0
+  age=$(( $(date '+%s') - $(stat -c '%Y' "$newest") ))
+  if [ "$age" -gt $(( 26 * 3600 )) ]; then
+    echo "el backup más nuevo ($(basename "$newest")) tiene más de 26 h"
+    return 1
+  fi
 }
 
 seconds_until_next_run() {
@@ -75,17 +97,26 @@ case "${1:-loop}" in
   once)
     run_once
     ;;
+  health)
+    health
+    ;;
   loop)
     log "programado todos los días a las ${BACKUP_HOUR}:00 (${TZ:-UTC})"
     while true; do
       sleep "$(seconds_until_next_run)"
       # Un backup fallido no mata el servicio: se loguea y se intenta mañana.
-      run_once || log "ERROR: falló el backup"
+      # Va en un proceso aparte a propósito: dentro de `run_once || ...` el
+      # shell ignora `set -e`, así que un pg_dump fallido seguía de largo y
+      # terminaba logueando "subido a R2" sin haber subido nada.
+      if ! sh "$0" once; then
+        log "ERROR: falló el backup"
+        date '+%Y-%m-%d %H:%M' > "$STATUS_FAILED"
+      fi
       sleep 60
     done
     ;;
   *)
-    echo "uso: backup.sh [loop|once]" >&2
+    echo "uso: backup.sh [loop|once|health]" >&2
     exit 2
     ;;
 esac

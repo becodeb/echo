@@ -574,7 +574,7 @@ async def build_pseudonymizer(
             priority_groups.add(f"family:{meeting.family_id}")
         data = detected_data(meeting.meta if meeting is not None else None)
         # Lo que se dijo en voz alta aunque no esté en ninguna nómina: los
-        # nombres que detectó la pasada final (services/diarization.py).
+        # nombres que detectó la pasada final (services/diarization/).
         for name in detected_names(meeting.meta if meeting is not None else None):
             person = Person.parse(name, "persona")
             if person:

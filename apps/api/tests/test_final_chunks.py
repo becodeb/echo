@@ -1,10 +1,12 @@
-"""Pasada final por tramos (services/final_chunks.py): cortes en silencio, unir personas por la voz."""
+"""Pasada final por tramos (services/final_chunks/): cortes en silencio, unir personas por la voz."""
 import uuid
 
 import numpy as np
 import pytest
 
 from echo_api.services import final_chunks as fc
+from echo_api.config import get_settings
+from echo_api.services import voiceprint
 from echo_api.services.final_chunks import CHUNK_MS, OVERLAP_MS, Chunk, link_voices, spans, stitch_segments, stitch_words
 from echo_api.services.stt.base import SttSegment, SttWord
 
@@ -28,7 +30,7 @@ def _voice(seed: int, noise: float = 0.0, ms: int = 15000, rng=None) -> dict:
     if noise:
         extra = (rng or np.random.default_rng(seed + 1000)).normal(size=256)
         person = person + noise * extra / np.linalg.norm(extra)
-    base = fc.voiceprint.global_mean() + _ROOM + 0.35 * person
+    base = voiceprint.global_mean() + _ROOM + 0.35 * person
     return {"vector": list(base / np.linalg.norm(base)), "ms": ms}
 
 
@@ -59,8 +61,8 @@ def test_tramos_sin_repetir_audio_y_respaldo_con_solapamiento():
 
 
 def test_los_cortes_se_deciden_cada_cinco_minutos_y_el_resto_va_al_ultimo(tmp_path, monkeypatch):
-    monkeypatch.setattr(fc, "chunks_dir", lambda meeting_id: tmp_path / "chunks")
-    monkeypatch.setattr(fc.voiceprint, "available", lambda: True)
+    monkeypatch.setattr(get_settings(), "recordings_dir", str(tmp_path / "recordings"))
+    monkeypatch.setattr(voiceprint, "available", lambda: True)
     audio = (np.random.default_rng(2).normal(size=16000 * 60 * 12) * 3000).astype(np.int16)
     audio[16000 * 290:16000 * 291] = 0
     path = tmp_path / "audio.pcm"
@@ -329,7 +331,7 @@ def test_la_huella_de_cada_persona_del_tramo(ms, monkeypatch):
         calls.append(len(samples))
         return np.ones(256, dtype=np.float32) / 16
 
-    monkeypatch.setattr(fc.voiceprint, "embed", fake_embed)
+    monkeypatch.setattr(voiceprint, "embed", fake_embed)
     words = _words(0, " ".join(["palabra"] * (ms // 400)), "speaker_1") + _words(ms + 2_000, "otra persona habla un rato largo", "speaker_2")
     pcm = (np.zeros(16000 * 60)).astype(np.int16).tobytes()
     voices = fc.chunk_voices(pcm, words)
@@ -340,7 +342,7 @@ def test_la_huella_de_cada_persona_del_tramo(ms, monkeypatch):
 
 
 def test_quien_solo_contesta_corto_tambien_tiene_huella(monkeypatch):
-    monkeypatch.setattr(fc.voiceprint, "embed", lambda samples: np.ones(256, dtype=np.float32) / 16)
+    monkeypatch.setattr(voiceprint, "embed", lambda samples: np.ones(256, dtype=np.float32) / 16)
     # "sí claro" (0,7 s) seis veces: ningún turno de 1 s, pero 4 s de voz en total.
     short = [w for i in range(6) for w in _words(10_000 * i, "sí claro", "speaker_2")]
     long = [w for i in range(6) for w in _words(10_000 * i + 2_000, "esto es lo que venimos trabajando en la sala", "speaker_1")]

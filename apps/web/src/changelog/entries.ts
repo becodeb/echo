@@ -55,6 +55,52 @@ const D1 = "2026-12-15";
 export const RELEASES: Release[] = [
   {
     date: D1,
+    title: "Backups que avisan si fallan y más orden por dentro",
+    summary:
+      "El servicio de backups ahora avisa en Coolify si una copia falla, en vez de dar por buena una que no se hizo. Además, los archivos más grandes del servidor quedaron partidos por etapa, para que los próximos arreglos lleguen antes.",
+    pr: { number: 6, url: "https://github.com/becodeb/echo/pull/6" },
+    items: [
+      {
+        id: "backups-que-avisan",
+        area: "confiabilidad",
+        title: "Un backup fallido ya no pasa por bueno",
+        summary:
+          "Si la copia de la noche falla, el servicio de backups queda marcado en rojo en Coolify hasta que la siguiente salga bien. También se marca si pasa más de un día sin copias nuevas.",
+        details: [
+          "Antes, si pg_dump fallaba en la corrida automática, el script seguía de largo y dejaba escrito «subido a R2» sin haber subido nada.",
+          "La prueba manual de hoy salió bien: la copia de 150 MB está en R2 y se pudo descifrar y abrir.",
+        ],
+      },
+      {
+        id: "changelog-link-directo",
+        area: "producto",
+        title: "Esta página se abre bien desde un link",
+        summary: "Entrar a Novedades con un link o recargando la página daba un error 403. Ya está arreglado.",
+        link: { to: "/changelog", label: "Abrir Novedades" },
+      },
+      {
+        id: "limites-sin-acumular",
+        area: "confiabilidad",
+        title: "El límite de pedidos ya no acumula memoria",
+        summary:
+          "El servidor recuerda cuántos pedidos hizo cada usuario para frenar abusos. Antes nunca olvidaba a nadie y la memoria crecía con el tiempo; ahora borra lo que tiene más de una hora.",
+      },
+      {
+        id: "orden-servidor",
+        area: "por-dentro",
+        title: "Los archivos más grandes, partidos por etapa",
+        summary: "Nada cambia para quien usa Echo. El código queda más fácil de leer y de probar.",
+        details: [
+          "La pasada final de la transcripción, de 1.245 líneas, quedó en cinco partes: plan, tramos en disco, transcripción, voces y pasada previa.",
+          "Quién habló, de 1.223 líneas, quedó en seis partes: pasada final, personas, reintentos, texto, nombres y piezas comunes.",
+          "Las familias del API pasaron a seis archivos, y el panel para empezar una reunión en vivo tiene archivo propio.",
+          "Las pruebas ya no dependen de cómo está organizado cada archivo por dentro.",
+        ],
+      },
+    ],
+  },
+  {
+    date: D1,
     title: "Menú a medida, reportes para bajar y reuniones que no se traban",
     summary:
       "Cada organización elige qué ve en el menú, los reportes se bajan en Excel o PDF, el acta suma comentarios del equipo y una reunión que falla se puede volver a procesar. Por dentro: backups diarios y un vigilante que destraba reuniones solas.",

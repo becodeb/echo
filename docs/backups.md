@@ -16,6 +16,8 @@ tiene vuelta, así que el stack de producción trae un servicio `backup`
 - Si falla, lo dice en el log del servicio (`backup: ERROR`) y vuelve a
   intentar al día siguiente. Sin R2 configurado avisa en cada corrida que el
   backup quedó sólo en la VM, que no protege de perder la VM.
+- El contenedor tiene healthcheck (`backup.sh health`): en Coolify aparece
+  **unhealthy** si el último backup falló o si el más nuevo tiene más de 26 h.
 
 ## Configurarlo (una vez)
 

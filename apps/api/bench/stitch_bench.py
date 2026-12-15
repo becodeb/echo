@@ -1,4 +1,4 @@
-"""Banco de la unión de tramos (services/final_chunks.py) con grabaciones reales.
+"""Banco de la unión de tramos (services/final_chunks/) con grabaciones reales.
 
 Para cada grabación:
 - Referencia: la reunión entera en un solo pedido a ElevenLabs (las personas
@@ -88,7 +88,7 @@ def quiet_cuts(pcm: bytes, total_ms: int, size: int) -> list[int]:
         if total_ms - start <= size + min(fc.TAIL_SLACK_MS, size // 5):
             return cuts
         target = start + size
-        search = target - min(fc.CUT_SEARCH_MS, size // 10)
+        search = target - min(fc.common.CUT_SEARCH_MS, size // 10)
         cuts.append(fc.quiet_point(pcm[search * 32:target * 32], search))
 
 
@@ -121,11 +121,11 @@ def align(reference: list[SttWord], stitched: list[SttWord]) -> list[tuple[str, 
     """(persona de la referencia, persona por tramos) de cada palabra que está en las dos."""
     by_key: dict[str, list[SttWord]] = {}
     for word in reference:
-        if word.speaker and fc._key(word.text):
-            by_key.setdefault(fc._key(word.text), []).append(word)
+        if word.speaker and fc.cache._key(word.text):
+            by_key.setdefault(fc.cache._key(word.text), []).append(word)
     pairs = []
     for word in stitched:
-        candidates = [w for w in by_key.get(fc._key(word.text), []) if abs(w.start_ms - word.start_ms) <= MATCH_MS]
+        candidates = [w for w in by_key.get(fc.cache._key(word.text), []) if abs(w.start_ms - word.start_ms) <= MATCH_MS]
         if word.speaker and candidates:
             twin = min(candidates, key=lambda w: abs(w.start_ms - word.start_ms))
             pairs.append((twin.speaker, word.speaker))

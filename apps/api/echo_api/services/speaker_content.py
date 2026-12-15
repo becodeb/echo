@@ -1,6 +1,6 @@
 """Dos voces parecidas: quién es quién en cada tramo, por lo que dice cada una.
 
-La unión de tramos por la voz (services/final_chunks.py) separa bien a voces
+La unión de tramos por la voz (services/final_chunks/) separa bien a voces
 distintas, pero dos parecidas se confunden: el 27/10, la voz de una docente
 cambió hacia el final de la reunión y se parecía más a la de la mamá, y 10
 minutos de lo que dijo quedaron como dichos por la mamá. Por el contenido no

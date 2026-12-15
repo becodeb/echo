@@ -13,7 +13,7 @@ from conftest import EchoTestUser
 from test_final_pass import _cleanup, _meeting, _setup, _transcript
 from test_levels import _sql, _sql_rows
 
-from echo_api.services import diarization, speaker_names, voiceprint
+from echo_api.services import diarization, final_chunks, speaker_names, voiceprint
 from echo_api.services.speaker_names import Candidate, could_have_been, decide, said_names
 
 
@@ -152,7 +152,7 @@ def _diarize_with(monkeypatch, meeting_id) -> None:
     monkeypatch.setattr(voiceprint, "people_prints", lambda pcm, turns: {
         "speaker_1": _near(_unit(0, 0, 0, 1), 0.3), "speaker_2": _near(LAURA, 0.2)})
     # Sin huellas por tramo (una sola persona por etiqueta): "Mi voz" usa las de arriba.
-    monkeypatch.setattr(diarization.final_chunks, "chunk_voices", lambda pcm, words, limit_ms=0: {})
+    monkeypatch.setattr(final_chunks.transcription, "chunk_voices", lambda pcm, words, limit_ms=0: {})
     assert asyncio.run(diarization.diarize_meeting(meeting_id)) is True
     monkeypatch.undo()
 

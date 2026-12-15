@@ -88,7 +88,7 @@ async def put_known_names(meeting_id: uuid.UUID) -> int:
 
     Para cuando los nombres llegan después de lo escrito: la IA tardó más que
     el acta (services/pipeline.py) o los dedujo en un reintento de la
-    separación (services/diarization.py).
+    separación (services/diarization/).
     """
     changed = 0
     async with SessionLocal() as db:

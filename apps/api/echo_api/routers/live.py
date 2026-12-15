@@ -11,7 +11,7 @@ Roles de conexión:
 
 Audio de trabajo (services/recording.py): el audio que llega se agrega a un
 archivo temporal de la reunión. Al finalizar se usa para separar quién habló
-escuchando la reunión entera (services/diarization.py) y, si la reunión se
+escuchando la reunión entera (services/diarization/) y, si la reunión se
 graba, para subirla al Drive de quien grabó; después se borra. Con el bridge
 (que transcribe en la máquina) el navegador manda audio solo si se graba, con
 `transcribe: false` en el hello: no se transcribe dos veces.
@@ -316,7 +316,7 @@ async def meeting_ws(websocket: WebSocket, meeting_id: uuid.UUID):
         # Un error suelto (timeout, 5xx, rate limit) se reintenta con espera:
         # sin eso el tramo se perdía entero. Si Groq sigue caído, el tramo no
         # se pierde igual: está en el audio de trabajo y la pasada final lo
-        # transcribe (o lo guarda para reintentar, services/diarization.py).
+        # transcribe (o lo guarda para reintentar, services/diarization/).
         # Sin lo último dicho como pista, solo el diccionario: en un tramo casi
         # mudo el modelo devolvía la pista tal cual (el turno gigante de las
         # 02:10 de la reunión eb3ce903), y con pista "uno dos tres probando"

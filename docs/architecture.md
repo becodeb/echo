@@ -121,7 +121,7 @@ NOTIFY de Postgres) y el rate limit a un store compartido. Hasta entonces:
   corta o se rellena con ceros, que no cambia la distancia coseno.
 - **Quién habló**: en vivo, los `speaker_hint` del bridge o del dispositivo;
   al finalizar, la pasada final separa las voces (ElevenLabs Scribe o Groq,
-  `services/diarization.py`) y "Mi voz" les pone nombre comparando cada voz con
+  `services/diarization/`) y "Mi voz" les pone nombre comparando cada voz con
   las huellas de quienes grabaron la suya (`services/voiceprint.py`,
   `services/voice_learning.py`). Detalle de qué se guarda en
   [security.md](security.md).

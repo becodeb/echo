@@ -3,7 +3,7 @@
 Echo no se queda con el audio. Mientras dura la reunión, el WebSocket en vivo
 (routers/live.py) agrega el PCM16 mono 16 kHz que recibe a `<id>.pcm`: es el
 audio de trabajo, que al finalizar sirve para separar quién habló escuchando
-la reunión entera (services/diarization.py). Cuando termina el procesamiento,
+la reunión entera (services/diarization/). Cuando termina el procesamiento,
 `finalize_recording` lo cierra:
 
 1. Si la reunión NO se graba, lo borra y listo.
@@ -229,7 +229,7 @@ async def cleanup_recordings() -> int:
     mp3s: dict[uuid.UUID, Path] = {}
     for path in folder.iterdir():
         if path.is_dir() and path.name.endswith(".chunks"):
-            # Tramos de la pasada final (services/final_chunks.py) de una
+            # Tramos de la pasada final (services/final_chunks/) de una
             # reunión que nunca se finalizó.
             if time.time() - path.stat().st_mtime > ORPHAN_PCM_HOURS * 3600:
                 shutil.rmtree(path, ignore_errors=True)
@@ -237,7 +237,7 @@ async def cleanup_recordings() -> int:
             continue
         if path.name.endswith((".people.mp3", ".text.mp3", ".text.pcm")):
             # Copias para reintentar la separación de personas o el texto
-            # (services/diarization.py): los reintentos las borran; si
+            # (services/diarization/): los reintentos las borran; si
             # quedaron colgadas, no pasan de las 48 h.
             if time.time() - path.stat().st_mtime > PEOPLE_RETRY_HOURS * 3600:
                 path.unlink(missing_ok=True)

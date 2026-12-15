@@ -110,6 +110,13 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # Unhealthy si el último backup falló o si el más nuevo tiene más de 26 h.
+    healthcheck:
+      test: ['CMD', '/usr/local/bin/backup.sh', 'health']
+      interval: 5m
+      timeout: 10s
+      retries: 1
+      start_period: 1m
     restart: unless-stopped
 
   web:

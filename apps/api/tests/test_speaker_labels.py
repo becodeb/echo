@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from echo_api.db import SessionLocal
 from echo_api.models import ActionItem, Decision, MeetingSummary, Speaker
-from echo_api.services.diarization import _replace_transcript
+from echo_api.services.diarization.transcript import _replace_transcript
 from echo_api.services.speaker_labels import _pattern, _replace, put_known_names
 
 

@@ -13,7 +13,7 @@ Variantes:
 - scribe/raw: ElevenLabs Scribe v2 con el audio entero, con personas.
 - prod_live: el en vivo de routers/live.py (cortes de services/stt/windowing.py,
   Groq sin pista de contexto, filtros de channels.py).
-- prod_final: la pasada final de services/diarization.py con personas
+- prod_final: la pasada final de services/diarization/ con personas
   (Scribe → turnos desde las palabras).
 - prod_final sin personas: la misma pasada con Groq (plan Base sin crédito,
   reuniones con menores).
@@ -169,7 +169,7 @@ async def transcribe(
 
 
 def mp3(pcm: np.ndarray) -> bytes:
-    """Lo que producción le manda a Scribe (services/diarization.py): mp3 64 kbps."""
+    """Lo que producción le manda a Scribe (services/diarization/): mp3 64 kbps."""
     cmd = [ffmpeg(), "-hide_banner", "-loglevel", "error", "-f", "s16le", "-ar", str(SR), "-ac", "1", "-i", "-",
            "-codec:a", "libmp3lame", "-b:a", "64k", "-f", "mp3", "-"]
     return subprocess.run(cmd, input=pcm.astype(np.int16).tobytes(), check=True, capture_output=True).stdout
@@ -261,7 +261,7 @@ async def prod_live(client, sem, pcm: np.ndarray, language: str, vocabulary: lis
 
 
 def final_turns(body: dict, language: str) -> list[Turn]:
-    """services/diarization.py con personas: Scribe → turnos desde las palabras."""
+    """services/diarization/ con personas: Scribe → turnos desde las palabras."""
     from echo_api.services.diarization import rows_from_scribe
     from echo_api.services.stt.elevenlabs import parse
 
@@ -270,8 +270,8 @@ def final_turns(body: dict, language: str) -> list[Turn]:
 
 
 def final_turns_without_people(body: dict, language: str) -> list[Turn]:
-    """services/diarization.py sin personas: Groq sobre el audio entero, con filtros."""
-    from echo_api.services.diarization import _clean_rows
+    """services/diarization/ sin personas: Groq sobre el audio entero, con filtros."""
+    from echo_api.services.diarization.common import _clean_rows
     from echo_api.services.stt.whisper_api import WhisperApiProvider
 
     segments = WhisperApiProvider("groq", "", "", "whisper-large-v3-turbo")._parse(body, 0).segments
