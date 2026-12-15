@@ -56,6 +56,7 @@ const Landing = lazy(loadLanding);
 const loadActaPrint = () => import("./pages/ActaPrint");
 const ActaPrint = lazy(loadActaPrint);
 const ReportPrint = lazy(() => import("./pages/ReportPrint"));
+const Changelog = lazy(() => import("./pages/Changelog"));
 const loadChooseLevel = () => import("./pages/ChooseLevel");
 const ChooseLevel = lazy(loadChooseLevel);
 const loadPlans = () => import("./pages/Plans");
@@ -250,6 +251,7 @@ function AppRoutes({ superadmin }: { superadmin: boolean }) {
           <Route path="/search" element={<SearchPage />} />
           <Route path="/plans" element={<Plans />} />
           <Route path="/usage" element={<Usage />} />
+          <Route path="/changelog" element={<Changelog />} />
           {/* El panel de superadmin no existe para el resto: sin la ruta, /admin
               cae en el catch-all y vuelve al inicio. */}
           {superadmin && <Route path="/admin" element={<Admin />} />}

@@ -65,6 +65,7 @@ function pageTitle(pathname: string): string {
     "/plans": "Planes",
     "/usage": "Consumo",
     "/admin": "Panel de Becode",
+    "/changelog": "Novedades",
   };
   if (exact[pathname]) return exact[pathname];
   if (pathname.startsWith("/meetings/")) return "Reunión";
@@ -508,6 +509,9 @@ function ProfileMenu() {
             </button>
             <button type="button" role="menuitem" onClick={() => go("/settings")} className={item}>
               <Icon name="gear" size={17} /> Ajustes
+            </button>
+            <button type="button" role="menuitem" onClick={() => go("/changelog")} className={item}>
+              <Icon name="sparkle" size={17} /> Novedades
             </button>
             <button
               type="button"

@@ -66,3 +66,17 @@ test("la reunión en vivo muestra la pantalla para empezar", async ({ page }) =>
   await expect(page.getByRole("button", { name: "Iniciar reunión" })).toBeEnabled();
   await expect(page.getByText("Micrófono", { exact: true }).first()).toBeVisible();
 });
+
+test("novedades muestra los cambios con capturas de antes y después", async ({ page }) => {
+  await signUp(page);
+  await page.goto("/changelog");
+  await expect(page.getByRole("heading", { name: "Qué cambió en Echo" })).toBeVisible();
+  const card = page.locator("#reportes-csv-pdf");
+  await expect(card.getByRole("img", { name: /antes/ })).toBeVisible();
+  await card.getByRole("radio", { name: "Lado a lado" }).first().click();
+  await expect(card.getByRole("img", { name: /después/ }).first()).toBeVisible();
+
+  await page.getByRole("radio", { name: "Por dentro" }).click();
+  await expect(page.locator("#reportes-csv-pdf")).toHaveCount(0);
+  await expect(page.locator("#limpieza")).toBeVisible();
+});
