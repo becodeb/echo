@@ -85,6 +85,33 @@ services:
       - 'alembic upgrade head && exec uvicorn echo_api.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=*'
     restart: unless-stopped
 
+  # Backup diario de la base (ops/backup): pg_dump a las 3 AM de Buenos Aires,
+  # cifrado con BACKUP_PASSPHRASE, últimos 7 en el volumen local y 30 días en
+  # Cloudflare R2. Sin las variables R2_* queda sólo el volumen local (y lo
+  # avisa en el log). Restaurar: docs/backups.md.
+  backup:
+    build:
+      context: ./ops/backup
+    environment:
+      PGHOST: db
+      PGUSER: '${POSTGRES_USER:-echo}'
+      PGPASSWORD: '${POSTGRES_PASSWORD}'
+      PGDATABASE: '${POSTGRES_DB:-echo}'
+      TZ: 'America/Argentina/Buenos_Aires'
+      BACKUP_HOUR: '${BACKUP_HOUR:-3}'
+      BACKUP_RETENTION_DAYS: '${BACKUP_RETENTION_DAYS:-30}'
+      BACKUP_PASSPHRASE: '${BACKUP_PASSPHRASE:-}'
+      R2_ACCOUNT_ID: '${R2_ACCOUNT_ID:-}'
+      R2_ACCESS_KEY_ID: '${R2_ACCESS_KEY_ID:-}'
+      R2_SECRET_ACCESS_KEY: '${R2_SECRET_ACCESS_KEY:-}'
+      R2_BUCKET: '${R2_BUCKET:-}'
+    volumes:
+      - 'echo_backups:/backups'
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
   web:
     build:
       context: ./apps/web
@@ -97,3 +124,4 @@ services:
 volumes:
   echo_pgdata: null
   echo_recordings: null
+  echo_backups: null
