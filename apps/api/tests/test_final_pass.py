@@ -18,6 +18,8 @@ from test_speakers import _tone
 
 from echo_api.config import get_settings
 from echo_api.services import diarization
+from echo_api.services.diarization import common as diarization_common
+from echo_api.services.diarization import final_pass, people
 from echo_api.services import recording as rec
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -275,7 +277,7 @@ def test_a_correction_made_while_scribe_works_is_not_lost(client, monkeypatch):
     asyncio.run(diarization.diarize_meeting(meeting_id))
     _sql("UPDATE meetings SET status = 'completed' WHERE id = :id", id=str(meeting_id))
     _FakeApis.scribe_status = 200
-    real_scribe = diarization._scribe
+    real_scribe = people._scribe
 
     async def slow_scribe(*args):
         # Alguien corrige el texto mientras ElevenLabs procesa.
@@ -286,7 +288,7 @@ def test_a_correction_made_while_scribe_works_is_not_lost(client, monkeypatch):
         )
         return result
 
-    monkeypatch.setattr(diarization, "_scribe", slow_scribe)
+    monkeypatch.setattr(people, "_scribe", slow_scribe)
     assert asyncio.run(diarization.retry_pending_people()) == 0
     monkeypatch.undo()
     rows, meeting = _transcript(client, user, meeting_id)
@@ -341,7 +343,7 @@ def test_the_last_credit_is_spent_once_when_two_meetings_end_together(client, mo
 
 def test_lines_after_the_audio_keep_no_live_label():
     live = [(0, 1000, "dentro", "speaker_1"), (30000, 31000, "después", "speaker_1")]
-    assert diarization._after_audio(live, 20000) == [(None, "después", 30000, 31000)]
+    assert people._after_audio(live, 20000) == [(None, "después", 30000, 31000)]
 
 
 def test_an_imported_audio_goes_through_the_final_pass(client, monkeypatch, tmp_path):
@@ -452,7 +454,7 @@ def test_if_something_fails_after_reserving_the_credit_comes_back(client, monkey
     async def broken(*args, **kwargs):
         raise RuntimeError("se cortó la base")
 
-    monkeypatch.setattr(diarization, "_live_rows", broken)
+    monkeypatch.setattr(final_pass, "_live_rows", broken)
     try:
         asyncio.run(diarization.diarize_meeting(meeting_id))
     except RuntimeError:
@@ -487,12 +489,12 @@ def test_scribe_turns_are_not_cleaned_like_whisper():
     from echo_api.services.stt.base import SttResult, SttSegment
 
     result = SttResult(segments=[], words=[])
-    rows = diarization._clean_rows(
+    rows = diarization_common._clean_rows(
         [SttSegment("Amén.", 0, 800, speaker="speaker_1"), SttSegment("No, no, no, no, no, no.", 900, 2000,
                                                                        speaker="speaker_2")],
         "es", whisper=False,
     )
     assert [text for _, text, _, _ in rows] == ["Amén.", "No, no, no, no, no, no."]
     # Con Whisper (Groq) sí se filtran.
-    assert diarization._clean_rows([SttSegment("Amén.", 0, 800)], "es") == []
+    assert diarization_common._clean_rows([SttSegment("Amén.", 0, 800)], "es") == []
     assert result.segments == []

@@ -1,6 +1,6 @@
 """Provider STT de ElevenLabs Scribe (batch): texto, tiempos y quién habló juntos.
 
-Es el motor de la pasada final "con personas" (services/diarization.py). En el
+Es el motor de la pasada final "con personas" (services/diarization/). En el
 banco del 30/9 (bench/casos/2026-09-30) fue el texto más completo y el único
 que separó a las tres personas de la reunión del 27/9 sin un error.
 
@@ -226,7 +226,7 @@ class ElevenLabsProvider(TranscriptionProvider):
         if filename.lower().endswith(".pcm"):
             # PCM16 mono 16 kHz tal cual (el audio de trabajo): ElevenLabs no
             # tiene que decodificarlo y Echo no tiene que pasarlo a mp3. Para lo
-            # que se espera con la familia enfrente (la cola, final_chunks.py).
+            # que se espera con la familia enfrente (la cola, services/final_chunks/).
             form["file_format"] = "pcm_s16le_16"
         payload = await self._request(data, filename, form)
         return parse(payload)

@@ -1,4 +1,4 @@
-"""La cola al tocar "Finalizar" (services/final_chunks.py): en pedazos, con las personas del tramo anterior.
+"""La cola al tocar "Finalizar" (services/final_chunks/): en pedazos, con las personas del tramo anterior.
 
 Y el primer tramo adelantado, que crece hasta los 5 minutos. Sin ElevenLabs
 ni el modelo de voz: un Scribe de mentira que numera a las personas a su
@@ -11,6 +11,9 @@ import uuid
 import numpy as np
 
 from echo_api.services import final_chunks as fc
+from echo_api.config import get_settings
+from echo_api.services import voiceprint
+from echo_api.services.final_chunks import cache as fc_cache, common as fc_common, transcription as fc_transcription
 from echo_api.services.final_chunks import Chunk, stitch_words
 from echo_api.services.stt.base import SttResult, SttWord
 
@@ -58,8 +61,8 @@ class _FakeScribe:
 
 def _setup(tmp_path, monkeypatch, seconds: int, who) -> tuple:
     """PCM donde cada persona es un valor constante, y lo necesario para no usar ffmpeg ni el modelo de voz."""
-    monkeypatch.setattr(fc, "chunks_dir", lambda meeting_id: tmp_path / "chunks" / str(meeting_id))
-    monkeypatch.setattr(fc.voiceprint, "available", lambda: True)
+    monkeypatch.setattr(get_settings(), "recordings_dir", str(tmp_path / "recordings"))
+    monkeypatch.setattr(voiceprint, "available", lambda: True)
     audio = np.zeros(16 * 1000 * seconds, dtype=np.int16)
     for at in range(0, seconds * 1000, 1000):
         person = who(at)
@@ -81,8 +84,8 @@ def _setup(tmp_path, monkeypatch, seconds: int, who) -> tuple:
     async def no_mp3(pcm):
         return pcm
 
-    monkeypatch.setattr(fc, "chunk_voices", fake_voices)
-    monkeypatch.setattr(fc, "_mp3", no_mp3)
+    monkeypatch.setattr(fc_transcription, "chunk_voices", fake_voices)
+    monkeypatch.setattr(fc_transcription, "_mp3", no_mp3)
     return path, _FakeScribe(who)
 
 
@@ -110,8 +113,8 @@ def _people(chunk: Chunk) -> dict[str, set[str]]:
 
 
 def _saved(meeting, chunk: Chunk, cuts: list[int]) -> None:
-    fc._save(meeting, chunk)
-    fc._save_plan(meeting, {"version": fc.CACHE_VERSION, "mode": "voice", "cuts": cuts})
+    fc_cache._save(meeting, chunk)
+    fc_common._save_plan(meeting, {"version": fc.CACHE_VERSION, "mode": "voice", "cuts": cuts})
 
 
 def test_la_cola_se_parte_en_pedazos_parejos_sin_perder_ni_repetir_audio(tmp_path):
@@ -196,7 +199,7 @@ def test_si_la_cola_en_pedazos_falla_va_entera_como_antes(tmp_path, monkeypatch)
     async def broken(*args, **kwargs):
         raise RuntimeError("ElevenLabs no quiso el PCM")
 
-    monkeypatch.setattr(fc, "split_tail", broken)
+    monkeypatch.setattr(fc_transcription, "split_tail", broken)
     chunks, _ = asyncio.run(fc.all_chunks(meeting, path, 560_000, "elevenlabs", scribe, "es", []))
     assert [(c.start_ms, c.end_ms) for c in chunks] == [(0, 300_000), (300_000, 560_000)]
     assert scribe.files == ["tramo-1-300000-560000.mp3"]
@@ -278,9 +281,9 @@ def test_un_tramo_en_curso_al_finalizar_se_espera_si_le_falta_poco_y_si_no_se_co
             done.set()
 
         task = asyncio.ensure_future(job())
-        fc._in_flight[meeting] = (task, time.monotonic() - started_ago, audio_ms)
-        await fc._settle_in_flight(meeting)
-        fc._in_flight.pop(meeting, None)
+        fc_common._in_flight[meeting] = (task, time.monotonic() - started_ago, audio_ms)
+        await fc_transcription._settle_in_flight(meeting)
+        fc_common._in_flight.pop(meeting, None)
         return done.is_set(), task.cancelled()
 
     # Un tramo de 5 minutos tarda ~20 s: si arrancó hace 18, se espera.

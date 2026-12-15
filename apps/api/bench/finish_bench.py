@@ -3,7 +3,7 @@
 Simula el flujo real con un audio local, contra una base de prueba:
 
 1. "Graba": va agregando el audio al PCM de trabajo de a 20 s y, en cada
-   vuelta, corre la pasada por tramos del en vivo (`final_chunks._prepass_once`).
+   vuelta, corre la pasada por tramos del en vivo (`final_chunks.prepass._prepass_once`).
    Los tramos salen del cache de Scribe (bench/scribe_cache.py) al instante;
    el que no esté se le pide a ElevenLabs una sola vez y queda guardado.
 2. "Toca Finalizar" en el segundo `--finish-at` y cronometra
@@ -134,7 +134,7 @@ async def run_once(args, engine, timers: Timers) -> dict:
             written = upto
             if upto >= finish_bytes:
                 break
-            await final_chunks._prepass_once()
+            await final_chunks.prepass._prepass_once()
             second += STEP_SECONDS
     recorded = [call for call in engine.calls]
     engine.calls.clear()
@@ -221,20 +221,24 @@ async def main(args) -> None:
 
     plans.final_pass_for = always_people
     stt_base.get_stt_provider = provider
-    diarization.get_stt_provider = provider
+    # Se reemplaza donde se usa: cada módulo del paquete importó el nombre.
+    diarization.common.get_stt_provider = provider
+    diarization.people.get_stt_provider = provider
     if args.old:
-        final_chunks.SPLIT_MAX_MS = -1  # la cola nunca va en pedazos
-        final_chunks.EARLY_MS = 10**9  # ni hay primer tramo adelantado
+        final_chunks.transcription.SPLIT_MAX_MS = -1  # la cola nunca va en pedazos
+        final_chunks.common.EARLY_MS = 10**9  # ni hay primer tramo adelantado
+        final_chunks.prepass.EARLY_MS = 10**9
 
     timers = Timers()
     timers.wrap(final_chunks, "all_chunks", "tramos que faltaban (Scribe + mp3 + huellas)")
-    timers.wrap(final_chunks, "_mp3", "  mp3")
-    timers.wrap(final_chunks, "chunk_voices", "  huellas")
+    timers.wrap(final_chunks.transcription, "_mp3", "  mp3")
+    timers.wrap(final_chunks.transcription, "chunk_voices", "  huellas")
     timers.wrap(final_chunks, "link_voices", "unir personas")
-    timers.wrap(diarization, "_check_by_content", "revisión por contenido")
-    timers.wrap(diarization, "_names", "nombres (dicho + voz)")
-    timers.wrap(diarization, "_replace_transcript", "guardar transcript")
-    timers.wrap(diarization, "_charge", "anotar consumo")
+    timers.wrap(diarization.people, "_check_by_content", "revisión por contenido")
+    for module in (diarization.final_pass, diarization.people):
+        timers.wrap(module, "_names", "nombres (dicho + voz)")
+        timers.wrap(module, "_replace_transcript", "guardar transcript")
+    timers.wrap(diarization.people, "_charge", "anotar consumo")
 
     results = []
     for number in range(args.runs):

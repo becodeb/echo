@@ -191,7 +191,7 @@ async def _start_drafts_cleanup() -> None:
 
 async def _start_people_retry() -> None:
     """Reintenta cada 15 min la separación de personas que quedó pendiente
-    porque ElevenLabs falló (services/diarization.py)."""
+    porque ElevenLabs falló (services/diarization/)."""
     from .services.background import spawn
     from .services.diarization import retry_loop
 
@@ -201,7 +201,7 @@ async def _start_people_retry() -> None:
 
 async def _start_final_prepass() -> None:
     """Transcribe de a 5 minutos las reuniones que se están grabando, para que
-    al finalizar falte poco (services/final_chunks.py)."""
+    al finalizar falte poco (services/final_chunks/)."""
     from .services.background import spawn
     from .services.final_chunks import prepass_loop
 

@@ -148,7 +148,7 @@ async def resolve_stt(db: AsyncSession, org_id: uuid.UUID) -> SttConfig | None:
     """Groq whisper-large-v3-turbo con la key de Becode, para todas las sedes.
 
     Sin respaldo en otro proveedor: si Groq se cae, se reintenta y el audio de
-    trabajo queda guardado para transcribirlo después (services/diarization.py).
+    trabajo queda guardado para transcribirlo después (services/diarization/).
     """
     env = get_settings()
     if env.groq_api_key:

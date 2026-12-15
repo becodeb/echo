@@ -17,7 +17,8 @@ from test_levels import _sql
 from test_speakers import _silence, _tone
 
 from echo_api.services import recording as rec
-from echo_api.services.diarization import _replace_transcript, name_speakers
+from echo_api.services.diarization import name_speakers
+from echo_api.services.diarization.transcript import _replace_transcript
 from echo_api.services.stt.base import SttResult, SttSegment
 from echo_api.services.stt.channels import is_silent, strip_hallucinations
 
@@ -216,11 +217,11 @@ def test_audio_only_goes_to_groq_whatever_the_campus_saved(monkeypatch):
     monkeypatch.setattr(get_settings(), "groq_api_key", "gsk-groq")
     config = asyncio.run(ai_settings.resolve_stt(None, uuid.uuid4()))
     assert (config.provider, config.api_key) == ("groq", "gsk-groq")
-    assert diarization._text_engine(config).name == "groq"
+    assert diarization.common._text_engine(config).name == "groq"
     # Sin Groq no hay transcripción en la nube, en vez de caer en otro proveedor.
     monkeypatch.setattr(get_settings(), "groq_api_key", "")
     assert asyncio.run(ai_settings.resolve_stt(None, uuid.uuid4())) is None
-    assert diarization._text_engine(None) is None
+    assert diarization.common._text_engine(None) is None
 
 
 def test_a_campus_can_only_choose_the_language_of_the_minutes(client):

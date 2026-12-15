@@ -15,7 +15,8 @@ from conftest import EchoTestUser
 
 from echo_api.services import diarization
 from echo_api.services import recording as rec
-from echo_api.services.diarization import _replace_transcript, diarize_meeting, name_speakers
+from echo_api.services.diarization import diarize_meeting, name_speakers
+from echo_api.services.diarization.transcript import _replace_transcript
 from echo_api.services.stt.channels import is_prompt_echo
 from echo_api.services.stt.windowing import find_cut
 

@@ -109,9 +109,9 @@ async def _main() -> None:
 
     async def one(span: str) -> None:
         start, end = (int(x) for x in span.split("-"))
-        pcm = final_chunks._read_pcm(Path(args.pcm), start, end)
+        pcm = final_chunks.common._read_pcm(Path(args.pcm), start, end)
         began = time.monotonic()
-        mp3 = await final_chunks._mp3(pcm)
+        mp3 = await final_chunks.transcription._mp3(pcm)
         encoded = time.monotonic() - began
         payload = await engine._request(mp3, f"tramo-0-{start}-{end}.mp3", engine.form("es", ["Vanina", "Dario", "Echo", "Becode"]))
         result = parse(payload)
