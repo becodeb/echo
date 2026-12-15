@@ -70,6 +70,9 @@ class Organization(PKMixin, TimestampMixin, SoftDeleteMixin, Base):
     # Cuenta individual: la organización personal de una sola persona que se
     # registró sin colegio.
     is_personal: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
+    # Qué secciones muestra el menú: "colegio" (familias, reportes), "empresa"
+    # (proyectos) o "ambas". Sólo cambia lo que se ve; los datos no se tocan.
+    menu_mode: Mapped[str] = mapped_column(String(20), default="ambas", server_default="ambas", nullable=False)
     # Topes propios que pisan los del plan; los pone un superadmin.
     limits: Mapped[dict | None] = mapped_column(JSONB)
 

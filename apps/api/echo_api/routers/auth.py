@@ -72,6 +72,8 @@ class OrgOut(BaseModel):
     role: str
     # Cuenta individual (organización de una sola persona).
     is_personal: bool = False
+    # Qué secciones muestra el menú (colegio | empresa | ambas).
+    menu_mode: str = "ambas"
 
 
 class SessionOut(BaseModel):
@@ -95,7 +97,7 @@ async def _user_orgs(db: AsyncSession, user_id: uuid.UUID) -> list[OrgOut]:
             .order_by(Organization.created_at)
         )
     ).all()
-    return [OrgOut(id=o.id, name=o.name, slug=o.slug, role=r, is_personal=o.is_personal) for o, r in rows]
+    return [OrgOut(id=o.id, name=o.name, slug=o.slug, role=r, is_personal=o.is_personal, menu_mode=o.menu_mode) for o, r in rows]
 
 
 def _set_refresh_cookie(response: Response, token: str) -> None:
@@ -147,7 +149,7 @@ async def _session_payload(db: AsyncSession, user: User) -> SessionOut:
                 .order_by(Organization.name)
             )
         ).scalars().all()
-        organizations += [OrgOut(id=o.id, name=o.name, slug=o.slug, role="owner") for o in others]
+        organizations += [OrgOut(id=o.id, name=o.name, slug=o.slug, role="owner", menu_mode=o.menu_mode) for o in others]
     return SessionOut(
         access_token=create_access_token(str(user.id)),
         user=UserOut.model_validate(user),
@@ -287,7 +289,7 @@ async def create_organization(
     add_default_reasons(db, org.id)
     await audit(db, org.id, user.id, "org.create", "organization", str(org.id))
     await db.commit()
-    return OrgOut(id=org.id, name=org.name, slug=org.slug, role="owner")
+    return OrgOut(id=org.id, name=org.name, slug=org.slug, role="owner", menu_mode=org.menu_mode or "ambas")
 
 
 class JoinOptionOut(BaseModel):
@@ -326,7 +328,7 @@ async def join_organization(
         raise HTTPException(status.HTTP_403_FORBIDDEN, str(error)) from error
     await db.commit()
     role = next(o.role for o in await _user_orgs(db, user.id) if o.id == org.id)
-    return OrgOut(id=org.id, name=org.name, slug=org.slug, role=role)
+    return OrgOut(id=org.id, name=org.name, slug=org.slug, role=role, menu_mode=org.menu_mode or "ambas")
 
 
 class AcceptInviteIn(BaseModel):
@@ -364,4 +366,4 @@ async def accept_invite(
     org = await db.get(Organization, invite.organization_id)
     await audit(db, org.id, user.id, "org.invite_accepted", "organization", str(org.id))
     await db.commit()
-    return OrgOut(id=org.id, name=org.name, slug=org.slug, role=invite.role)
+    return OrgOut(id=org.id, name=org.name, slug=org.slug, role=invite.role, menu_mode=org.menu_mode or "ambas")

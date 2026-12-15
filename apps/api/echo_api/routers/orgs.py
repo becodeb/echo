@@ -45,6 +45,29 @@ class MemberOut(BaseModel):
     role: str
 
 
+class MenuModeIn(BaseModel):
+    mode: Literal["colegio", "empresa", "ambas"]
+
+
+@router.put("/menu-mode")
+async def set_menu_mode(
+    data: MenuModeIn,
+    ctx: OrgContext = Depends(get_org_context),
+    db: AsyncSession = Depends(get_db),
+):
+    """Qué secciones muestra el menú de la organización.
+
+    Echo tiene dos vocabularios (familias y reportes para colegios, proyectos
+    para empresas) y cada organización usa uno: el otro le quedaba como menú
+    muerto. Esto sólo esconde secciones; no borra ni mueve datos.
+    """
+    ctx.require_role("admin")
+    ctx.org.menu_mode = data.mode
+    await audit(db, ctx.org_id, ctx.user.id, "org.menu_mode", "organization", str(ctx.org_id), {"mode": data.mode})
+    await db.commit()
+    return {"mode": data.mode}
+
+
 @router.get("/members", response_model=list[MemberOut])
 async def list_members(ctx: OrgContext = Depends(get_org_context), db: AsyncSession = Depends(get_db)):
     rows = (
