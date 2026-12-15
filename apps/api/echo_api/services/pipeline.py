@@ -17,11 +17,9 @@ Las reuniones internas (kind="interna": directivos, coordinadores) no tienen
 acta ni alimentan la memoria organizacional: son de un grupo, y la memoria la
 lee toda la sede. Tienen transcript, resumen, decisiones, tareas y chat.
 
-NO hay paso de identificación de hablantes por voice profile. El modelo
-`SpeakerProfile` existe en `models/meetings.py` con su columna de embedding y
-su `consent_at`, pero NADIE lo lee ni lo escribe: es schema preparado, no una
-etapa del pipeline. La identidad de un hablante hoy se resuelve sólo por los
-hints del motor local y por el renombrado manual desde la UI.
+Los nombres por voz salen de "Mi voz" (services/voiceprint.py y
+voice_learning.py): después de separar quién habló, cada persona se compara
+con las huellas de quienes grabaron su voz.
 
 Cada etapa reporta progreso vía live_bus y processing_state. Si el LLM no está
 configurado, las etapas de IA se saltean y quedan marcadas como "skipped"

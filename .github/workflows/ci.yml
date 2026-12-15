@@ -170,6 +170,11 @@ jobs:
           print(f"Cadena aplicada hasta {revision[0]}, pgvector y trigger presentes.")
           PY
 
+      - name: alembic check (modelos y migraciones coinciden)
+        # Si alguien toca un modelo sin escribir la migración, esto lo agarra.
+        # Los índices HNSW creados por SQL crudo están filtrados en env.py.
+        run: alembic check
+
   web:
     name: Web — tsc, vitest y build
     runs-on: ubuntu-latest

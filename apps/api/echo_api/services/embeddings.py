@@ -1,8 +1,10 @@
 """Embeddings con normalización a dimensión canónica.
 
-pgvector exige dimensión fija por columna. Usamos EMBEDDING_DIM (1536).
-Providers con dimensión menor se rellenan con ceros: el zero-padding
-preserva exactamente la similitud coseno entre vectores del mismo provider.
+pgvector exige dimensión fija por columna: EMBEDDING_DIM (384). A OpenAI se
+le pide esa dimensión directamente (`dimensions`, text-embedding-3 la soporta
+y devuelve el vector normalizado); un provider con dimensión mayor se corta y
+uno con dimensión menor se rellena con ceros. La búsqueda usa distancia
+coseno, que no cambia con el relleno.
 """
 import logging
 
@@ -60,7 +62,13 @@ async def _openai_embed(config: EmbeddingsConfig, texts: list[str]) -> list[list
         response = await client.post(
             (config.base_url or "https://api.openai.com/v1").rstrip("/") + "/embeddings",
             headers={"Authorization": f"Bearer {config.api_key}"},
-            json={"model": config.model, "input": [t[:8000] for t in texts]},
+            json={
+                "model": config.model,
+                "input": [t[:8000] for t in texts],
+                # Mismo resultado que cortar a 384 y normalizar, pero viaja
+                # un cuarto de los datos.
+                "dimensions": EMBEDDING_DIM,
+            },
         )
     if response.status_code >= 400:
         raise EmbeddingsError(f"Embeddings {response.status_code}: {response.text[:200]}")
