@@ -58,6 +58,15 @@ test("el reporte se baja en CSV y abre la hoja para PDF", async ({ page }) => {
   await expect(page.getByRole("cell", { name: "Reuniones", exact: true }).first()).toBeVisible();
 });
 
+test("la reunión en vivo muestra la pantalla para empezar", async ({ page }) => {
+  const { headers } = await signUp(page);
+  const meeting = await (await page.request.post("/api/meetings", { data: { title: "En vivo E2E" }, headers })).json();
+  await page.goto(`/meetings/${meeting.id}/live`);
+  await expect(page.getByRole("heading", { name: "Todo listo para empezar" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Iniciar reunión" })).toBeEnabled();
+  await expect(page.getByText("Micrófono", { exact: true }).first()).toBeVisible();
+});
+
 test("novedades muestra los cambios con capturas de antes y después", async ({ page }) => {
   await signUp(page);
   await page.goto("/changelog");
