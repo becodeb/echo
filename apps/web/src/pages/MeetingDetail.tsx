@@ -24,6 +24,8 @@ import { TaskAssignee } from "../components/TaskAssignee";
 import { MeetingStaff } from "../components/PeoplePicker";
 import { MeetingRating } from "../components/MeetingRating";
 import { ReprocessBanner } from "../components/ReprocessBanner";
+import { MeetingComments } from "../components/MeetingComments";
+import { RelatedMeetings } from "../components/RelatedMeetings";
 import { ActaNumberCard, GenerateActaModal } from "../components/ActaNumber";
 import { LEVELS, LEVEL_LABEL, useMyAccess, type Level } from "../state/access";
 import { insightsQuery, meetingQuery, summaryQuery, transcriptQuery, type TranscriptPage } from "../lib/prefetch";
@@ -190,6 +192,7 @@ export default function MeetingDetail() {
         <div className="space-y-4">
           <RecordingCard meeting={meeting} />
           <SummaryTab meeting={meeting} onJump={(ms) => { params.set("t", String(ms)); setParams(params); }} />
+          <RelatedMeetings meetingId={meeting.id} />
           <Card><Attachments meetingId={meeting.id} /></Card>
         </div>
       )}
@@ -197,6 +200,7 @@ export default function MeetingDetail() {
       {activeTab === "minutes" && (
         <div className="space-y-4">
           <MinutesTab meetingId={meeting.id} minutesTitle={meeting.title} />
+          <MeetingComments meetingId={meeting.id} />
           <NextMeetingSuggestion meeting={meeting} />
         </div>
       )}
