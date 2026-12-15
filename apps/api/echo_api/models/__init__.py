@@ -47,7 +47,6 @@ from .meetings import (
     MeetingParticipant,
     SegmentRevision,
     Speaker,
-    SpeakerProfile,
     TranscriptSegment,
 )
 from .minutes import Minutes, MinutesCounter, MinutesTemplate, MinutesVersion
@@ -80,7 +79,7 @@ __all__ = [
     "InternalGroup", "InternalGroupMember", "DEFAULT_GROUPS", "MEETING_KINDS", "UserVoiceSample", "VoiceLearning", "VoiceSession",
     "RELATIONSHIPS", "SEVERITIES", "AUDIENCES",
     "PasswordReset", "RefreshToken", "ROLES", "ROLE_OWNER", "ROLE_ADMIN", "ROLE_MEMBER", "ROLE_VIEWER",
-    "EMBEDDING_DIM", "Meeting", "MeetingParticipant", "Speaker", "SpeakerProfile",
+    "EMBEDDING_DIM", "Meeting", "MeetingParticipant", "Speaker",
     "TranscriptSegment", "SegmentRevision", "Bookmark", "MeetingLink",
     "MeetingTopic", "Decision", "ActionItem", "Question", "Risk", "MeetingSummary",
     "Minutes", "MinutesVersion", "MinutesTemplate", "MinutesCounter",

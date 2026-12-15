@@ -447,7 +447,7 @@ async def _upload_resumable(token: str, name: str, parent: str, path, mime: str)
         offset = 0
         with open(path, "rb") as handle:
             while True:
-                chunk = handle.read(UPLOAD_CHUNK)
+                chunk = await asyncio.to_thread(handle.read, UPLOAD_CHUNK)
                 end = offset + len(chunk) - 1
                 response = await client.put(
                     session_url,

@@ -85,13 +85,6 @@ class ServerAISettings(PKMixin, TimestampMixin, Base):
     llm_model: Mapped[str | None] = mapped_column(String(120))
     llm_api_key_enc: Mapped[str | None] = mapped_column(Text)
     llm_base_url: Mapped[str | None] = mapped_column(String(300))
-    # Agente de ElevenLabs de Hablar con Echo, que se sacó el 5/10/2026: quedan
-    # las columnas para no migrar, sin uso.
-    voice_agent_id: Mapped[str | None] = mapped_column(String(80))
-    # Un agente por duración máxima de la charla: {"60": id, "180": id, "600": id}.
-    voice_agents: Mapped[dict | None] = mapped_column(JSONB)
-    # Con qué configuración se crearon (para no actualizarlos en cada arranque).
-    voice_agent_hash: Mapped[str | None] = mapped_column(String(64))
     updated_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id")
     )

@@ -211,7 +211,9 @@ async def _text_rows(path: Path, provider, language: str | None, vocabulary: lis
     with open(path, "rb") as handle:
         for start, end in _part_ranges(handle, path.stat().st_size):
             handle.seek(start)
-            wav = pcm16_to_wav(handle.read(end - start), SAMPLE_RATE)
+            # La lectura va a un hilo: son megas y bloqueaban el event loop
+            # (la transcripción en vivo de otras reuniones) mientras tanto.
+            wav = pcm16_to_wav(await asyncio.to_thread(handle.read, end - start), SAMPLE_RATE)
             result = await provider.transcribe_file(wav, "reunion.wav", language, vocabulary)
             offset = start // BYTES_PER_MS
             for speaker, text, begin, finish in _clean_rows(result.segments, language):

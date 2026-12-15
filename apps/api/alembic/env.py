@@ -17,6 +17,18 @@ if config.config_file_name is not None:
 target_metadata = Base.metadata
 
 
+
+# Índices HNSW de pgvector creados por SQL crudo en 0001_initial.py y no
+# declarados en los modelos. Sin este filtro, `alembic revision --autogenerate`
+# generaba un `drop_index` de cada uno y la búsqueda semántica pasaba a escaneo
+# secuencial sin ningún error. Con él, autogenerate los ignora y `alembic
+# check` queda limpio (el CI lo corre).
+_RAW_SQL_INDEXES = {"ix_segments_embedding", "ix_memory_entities_embedding"}
+
+
+def include_object(obj, name, type_, reflected, compare_to):
+    return not (type_ == "index" and name in _RAW_SQL_INDEXES)
+
 def _database_url() -> str:
     url = os.environ.get("DATABASE_URL")
     if not url:
@@ -30,6 +42,7 @@ def run_migrations_offline() -> None:
     context.configure(
         url=_database_url(),
         target_metadata=target_metadata,
+        include_object=include_object,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
     )
@@ -38,7 +51,9 @@ def run_migrations_offline() -> None:
 
 
 def do_run_migrations(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=target_metadata)
+    context.configure(
+        connection=connection, target_metadata=target_metadata, include_object=include_object
+    )
     with context.begin_transaction():
         context.run_migrations()
 

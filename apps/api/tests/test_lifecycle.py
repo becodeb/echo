@@ -238,40 +238,97 @@ def _preparar_trabajo(client, user, titulo: str, edad: timedelta) -> tuple[str, 
     return meeting_id, minutes_id
 
 
-def test_watchdog_cierra_lo_vencido_y_respeta_lo_que_sigue_a_tiempo(client):
-    from echo_api.main import STALE_JOB_HOURS, _fail_stale_jobs
+def _preparar_vencido(client, user, titulo: str, edad: timedelta, retries: int = 0) -> tuple[str, str]:
+    meeting_id, minutes_id = _preparar_trabajo(client, user, titulo, edad)
+    momento = datetime.now(UTC) - edad
+    _sql(
+        [
+            (
+                "UPDATE meetings SET processing_state = CAST(:state AS jsonb) WHERE id = :mid",
+                {"state": f'{{"auto_retries": {retries}}}', "mid": meeting_id},
+            ),
+            ("UPDATE minutes SET updated_at = :momento WHERE id = :id", {"momento": momento, "id": minutes_id}),
+        ]
+    )
+    return meeting_id, minutes_id
+
+
+def test_barrido_relanza_una_vez_y_despues_falla(client):
+    from echo_api.services.jobs import STALE_MINUTES, sweep_once
 
     user = EchoTestUser(client, name="Watchdog", org_name="Org Watchdog")
-    # Uno claramente vencido y otro recién arrancado. La contraprueba es la que
-    # importa: sin ella el test pasaría aunque el watchdog fallara TODO.
-    viejo_meeting, viejo_minutes = _preparar_trabajo(
-        client, user, "Colgada", timedelta(hours=STALE_JOB_HOURS + 1)
-    )
-    fresco_meeting, fresco_minutes = _preparar_trabajo(
-        client, user, "En curso", timedelta(minutes=5)
-    )
+    vieja = timedelta(minutes=STALE_MINUTES + 5)
+    primera, acta_vencida = _preparar_vencido(client, user, "Primera vez", vieja)
+    segunda, _ = _preparar_vencido(client, user, "Ya reintentada", vieja, retries=1)
+    # Contraprueba: lo que sigue latiendo no se toca.
+    fresca, acta_fresca = _preparar_trabajo(client, user, "En curso", timedelta(minutes=2))
 
-    asyncio.run(_fail_stale_jobs())
+    result = asyncio.run(sweep_once(relaunch=False))
+    assert result["meetings_retried"] >= 1
+    assert result["meetings_failed"] >= 1
 
-    vencida = _fetch("SELECT status, processing_state FROM meetings WHERE id = :id",
-                     {"id": viejo_meeting})
-    assert vencida["status"] == "failed"
-    assert vencida["processing_state"]["stage"] == "failed"
+    reintento = _fetch("SELECT status, processing_state FROM meetings WHERE id = :id", {"id": primera})
+    assert reintento["status"] == "processing"
+    assert reintento["processing_state"]["auto_retries"] == 1
 
-    acta_vencida = _fetch(
-        "SELECT generation_status, generation_error FROM minutes WHERE id = :id",
-        {"id": viejo_minutes},
-    )
-    assert acta_vencida["generation_status"] == "failed"
-    # El mensaje es para una persona, no un código: tiene que decir qué hacer.
-    assert "Regenerar" in acta_vencida["generation_error"]
+    rendida = _fetch("SELECT status, processing_state FROM meetings WHERE id = :id", {"id": segunda})
+    assert rendida["status"] == "failed"
+    # El mensaje es para una persona: dice qué tocar.
+    assert "Volver a procesar" in rendida["processing_state"]["error"]
 
-    # Contraprueba: el trabajo que puede seguir vivo en otra instancia queda intacto.
-    en_curso = _fetch("SELECT status FROM meetings WHERE id = :id", {"id": fresco_meeting})
-    assert en_curso["status"] == "processing"
-    acta_en_curso = _fetch(
-        "SELECT generation_status, generation_error FROM minutes WHERE id = :id",
-        {"id": fresco_minutes},
-    )
-    assert acta_en_curso["generation_status"] == "generating"
-    assert acta_en_curso["generation_error"] is None
+    acta = _fetch("SELECT generation_status, generation_error FROM minutes WHERE id = :id", {"id": acta_vencida})
+    assert acta["generation_status"] == "failed"
+    assert "Regenerar" in acta["generation_error"]
+
+    assert _fetch("SELECT status FROM meetings WHERE id = :id", {"id": fresca})["status"] == "processing"
+    acta_ok = _fetch("SELECT generation_status FROM minutes WHERE id = :id", {"id": acta_fresca})
+    assert acta_ok["generation_status"] == "generating"
+
+
+def test_barrido_deja_leer_un_acta_cortada_en_la_verificacion(client):
+    from echo_api.services.jobs import STALE_MINUTES, sweep_once
+
+    user = EchoTestUser(client, name="Verif", org_name="Org Verif")
+    _, minutes_id = _preparar_vencido(client, user, "Verificando", timedelta(minutes=STALE_MINUTES + 5))
+    _sql([("UPDATE minutes SET generation_status = 'verifying' WHERE id = :id", {"id": minutes_id})])
+    asyncio.run(sweep_once(relaunch=False))
+    acta = _fetch("SELECT generation_status FROM minutes WHERE id = :id", {"id": minutes_id})
+    assert acta["generation_status"] == "ok"
+
+
+def test_el_latido_mantiene_viva_la_reunion(client, monkeypatch):
+    from echo_api.services import jobs
+
+    user = EchoTestUser(client, name="Latido", org_name="Org Latido")
+    meeting_id, _ = _preparar_trabajo(client, user, "Latiendo", timedelta(hours=1))
+    monkeypatch.setattr(jobs, "HEARTBEAT_SECONDS", 0.05)
+
+    async def escenario():
+        async with jobs.heartbeat(uuid.UUID(meeting_id), "meeting"):
+            await asyncio.sleep(0.3)
+
+    asyncio.run(escenario())
+    row = _fetch("SELECT updated_at FROM meetings WHERE id = :id", {"id": meeting_id})
+    assert row["updated_at"] > datetime.now(UTC) - timedelta(minutes=1)
+
+
+def test_volver_a_procesar_una_reunion_fallida(client, monkeypatch):
+    from echo_api.routers import meetings as meetings_router
+
+    corridas: list[str] = []
+
+    async def fake_pipeline(meeting_id: str) -> None:
+        corridas.append(meeting_id)
+
+    monkeypatch.setattr(meetings_router, "run_finalize_pipeline", fake_pipeline)
+    user = EchoTestUser(client, name="Repro", org_name="Org Repro")
+    meeting_id = client.post("/api/meetings", json={"title": "Falló"}, headers=user.headers).json()["id"]
+
+    # Una reunión que no falló no se reprocesa.
+    assert client.post(f"/api/meetings/{meeting_id}/reprocess", headers=user.headers).status_code == 409
+
+    _sql([("UPDATE meetings SET status = 'failed' WHERE id = :id", {"id": meeting_id})])
+    response = client.post(f"/api/meetings/{meeting_id}/reprocess", headers=user.headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "processing"
+    assert corridas == [meeting_id]

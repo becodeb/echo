@@ -9,7 +9,7 @@
 # declara que nunca fue compilado ni probado, así que sumarlo hoy pinta el CI
 # de rojo sin aportar información nueva.
 #
-# Los cuatro jobs son independientes y corren en paralelo: ninguno declara
+# Los cinco jobs son independientes y corren en paralelo: ninguno declara
 # `needs`, así que una rotura en la web no esconde una rotura en el API.
 name: CI
 
@@ -170,6 +170,11 @@ jobs:
           print(f"Cadena aplicada hasta {revision[0]}, pgvector y trigger presentes.")
           PY
 
+      - name: alembic check (modelos y migraciones coinciden)
+        # Si alguien toca un modelo sin escribir la migración, esto lo agarra.
+        # Los índices HNSW creados por SQL crudo están filtrados en env.py.
+        run: alembic check
+
   web:
     name: Web — tsc, vitest y build
     runs-on: ubuntu-latest
@@ -210,6 +215,66 @@ jobs:
         # El paso que más valor tiene de la web: dos de los tres arreglos
         # reactivos del historial fueron roturas de este build.
         run: pnpm build
+
+  e2e:
+    name: E2E — web contra el API con Playwright
+    runs-on: ubuntu-latest
+    # La web de verdad contra el API de verdad (Postgres con pgvector), sin
+    # proveedores de IA: registro, menú por organización, comentarios y
+    # reportes. Las pruebas viven en apps/web/e2e.
+    services:
+      db:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: echo
+          POSTGRES_PASSWORD: echo_dev_pw
+          POSTGRES_DB: echo_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U echo -d echo_e2e"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+asyncpg://echo:echo_dev_pw@localhost:5432/echo_e2e
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            apps/api/requirements.txt
+            apps/api/requirements-dev.txt
+
+      - name: Dependencias y migraciones del API
+        working-directory: apps/api
+        run: |
+          pip install -r requirements-dev.txt
+          alembic upgrade head
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/web/pnpm-lock.yaml
+
+      - name: Dependencias de la web y Chromium
+        working-directory: apps/web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+
+      - name: Playwright
+        working-directory: apps/web
+        # playwright.config.ts levanta el API (uvicorn) y la web (vite).
+        run: pnpm e2e
 
   bridge:
     name: Bridge — cargo build y test

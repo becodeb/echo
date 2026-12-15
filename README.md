@@ -40,8 +40,10 @@ columna: va por una tabla puente aparte (`project_meetings`). Las dos
 clasificaciones son opcionales e independientes, y nada en la UI te empuja
 hacia una capa.
 
-En la práctica cada organización usa la que le sirve y **ignora la otra**, que
-le queda como menú muerto. Es una tensión real del producto, no una fase de
+En la práctica cada organización usa la que le sirve y ignora la otra. Por
+eso un admin puede elegir en **Ajustes → Organización y miembros → Qué muestra
+el menú**: *Colegio* esconde Proyectos, *Empresa* esconde Familias y Reportes,
+*Todo* muestra las dos (`organizations.menu_mode`). Sólo cambia el menú. Es una tensión real del producto, no una fase de
 transición: si vas a trabajar acá, elegí a conciencia en qué capa cae lo que
 estás construyendo.
 
@@ -121,10 +123,12 @@ docker compose exec api python -m echo_api.seed
 ### Primera ejecución real
 
 1. Registrate y creá tu organización.
-2. **Ajustes → IA**: configurá tu proveedor LLM (Anthropic/Gemini/Groq/
-   OpenRouter/Ollama), su API key (se guarda cifrada) y el motor STT cloud de
-   respaldo. Sin esto Echo transcribe pero no analiza — y lo dice claramente,
-   nunca simula.
+2. **La IA la pone el servidor**, no cada organización: las keys van en el
+   `.env` (`ANTHROPIC_API_KEY` para actas y chat, `GROQ_API_KEY` para
+   transcribir, `OPENAI_API_KEY` para la búsqueda por significado). El
+   superadmin puede fijar otro proveedor para toda la instalación o para una
+   organización desde `/admin`. Sin LLM Echo transcribe pero no analiza, y lo
+   dice: nunca simula.
 3. **Ajustes → Formato de acta**: pegá el modelo REAL de acta de tu
    organización. Es la source of truth del generador (hasta entonces rige una
    plantilla provisional marcada como tal).
@@ -228,9 +232,10 @@ por familia (con desglose del semáforo y última reunión), por motivo, por
 gravedad, y asistencia (`complete` / `incomplete` / `unknown` + **top 10 de
 ausentes**).
 
-Lo ve cualquier miembro, incluso `viewer`. **No exporta CSV ni PDF**: sólo
-JSON, y la página lo dibuja con barras hechas a mano en divs. La exportación a
-MD/TXT/DOCX/PDF existe pero es de **actas y transcripts**, no de reportes.
+Lo ve cualquier miembro, incluso `viewer`. Se baja en **CSV**
+(`GET /api/reports/overview.csv`, punto y coma y BOM para que el Excel en
+castellano lo abra directo) y en **PDF** desde la hoja `/reports/print`, que
+abre el diálogo de impresión del navegador.
 
 Nota de implementación, textual del código: la agregación se hace **en Python,
 no con GROUP BYs**, a propósito — *«el volumen acá es institucional (cientos, a
@@ -308,7 +313,7 @@ primero que resuelve**:
 
 | # | Nivel | Dónde se configura |
 |---|---|---|
-| 1 | **Organización** | Ajustes → IA (key cifrada en DB) |
+| 1 | **Organización** | `/admin` → organización (superadmin; key cifrada en DB) |
 | 2 | **Servidor** | `/admin` → default de la instalación (superadmin) |
 | 3 | **Entorno explícito** | `DEFAULT_LLM_PROVIDER` + `DEFAULT_LLM_MODEL` |
 | 4 | **Autodetección** | primera key presente: anthropic → groq → openrouter → orcarouter → gmi → ollama |
@@ -329,9 +334,10 @@ Dos comportamientos que sorprenden y conviene saber:
   que cargar una key para STT —por ejemplo la de Groq— te cambie de golpe el
   modelo del chat.
 
-Y una asimetría real: **sólo el LLM tiene el nivel 2.** `resolve_stt` y
-`resolve_embeddings` tienen dos niveles (organización → entorno) y **no miran
-el default del servidor**. El superadmin gobierna el LLM y nada más.
+Y una asimetría real: **sólo el LLM tiene niveles.** `resolve_stt` usa siempre
+Groq (`GROQ_API_KEY`) y `resolve_embeddings` usa OpenAI `text-embedding-3-small`
+pedido a 384 dimensiones (`OPENAI_API_KEY`) u Ollama; los dos salen sólo del
+entorno. El superadmin gobierna el LLM y nada más.
 
 ## Variables de entorno
 
@@ -379,14 +385,20 @@ Config del bridge: `%APPDATA%/echo-bridge/config.json` (Windows) o
 |---|---|
 | LLM | **Anthropic (Claude Haiku 5.5, con Sonnet 5.5 de reserva)**; también Gemini, Groq, OpenRouter, Ollama (ningún modelo hardcodeado) |
 | STT local | **Parakeet/sherpa-onnx (motor de Murmur — instalado)**, whisper.cpp, servidor compatible (vía Echo Bridge) |
-| STT cloud | Groq (en vivo), ElevenLabs Scribe (quién habló), Deepgram |
-| Embeddings | Modelo local en el servidor (multilingual-e5-small en ONNX, 384 dimensiones; `services/embeddings.py`), u Ollama |
+| STT cloud | **Groq whisper-large-v3-turbo** (en vivo y pasada final), ElevenLabs Scribe (quién habló, según el plan y sin menores), Deepgram |
+| Embeddings | OpenAI `text-embedding-3-small` a 384 dimensiones (`services/embeddings.py`), u Ollama. Sin ninguno, la búsqueda es por palabras |
 
 ## Tests
 
 ```bash
 docker compose exec api pytest -q       # la suite te dice cuántos son
+cd apps/web && pnpm test                # unidades de la web (vitest)
+cd apps/web && pnpm e2e                 # punta a punta con Playwright
 ```
+
+`pnpm e2e` levanta el API (con `DATABASE_URL` apuntando a una base migrada) y
+la web, y recorre en Chromium: inicio, menú por organización, comentarios del
+acta y reporte en CSV/PDF. El CI lo corre en su propio job.
 
 No ponemos el número acá a propósito: una cifra en el README envejece al
 siguiente commit y nadie la actualiza, y entonces el README miente. La suite
@@ -431,42 +443,29 @@ Dos límites que hay que saber **antes de comprar el hardware**:
 
 ## Estado y limitaciones actuales
 
-- **Diarización**: hoy se sostiene con speaker turns del motor local (p. ej.
-  whisper.cpp tinydiarize), hints por canal (mic vs. audio del sistema /
-  dispositivo) y herramientas manuales completas (renombrar, unir, separar,
-  reasignar).
-  Que quede claro qué **no** hay, porque este README afirmaba lo contrario:
-  **no existe ninguna interfaz `DiarizationProvider`** ni ningún punto de
-  extensión preparado. Enchufar un modelo de embeddings de voz (ECAPA/
-  pyannote) es diseño desde cero, no un plug-in.
-- **Voice profiles: schema sin implementación.** El modelo `SpeakerProfile`
-  existe con su columna de embedding y su `consent_at`, y la migración crea la
-  tabla, pero **ningún código la lee ni la escribe**: no hay endpoint para dar
-  de alta un perfil ni nada que calcule ese embedding. Es una tabla vacía.
-  Echo **no** almacena biometría de voz hoy.
-- **`diarization_provider` es config muerta.** Se puede setear en Ajustes → IA
-  y se persiste en la DB, pero **ningún consumidor la lee**. Un admin la
-  cambia y no pasa absolutamente nada. Hay que cablearla o borrarla.
+- **Quién habló**: al finalizar, la pasada final separa las voces con
+  ElevenLabs Scribe (si el plan lo cubre y la reunión no tiene menores) o con
+  Groq, y después pone nombres con **"Mi voz"**: cada persona que grabó 12 s de
+  su voz tiene una huella (`user_voice_samples`) que se compara con cada voz
+  de la reunión (`services/voiceprint.py`), y con su consentimiento la huella
+  aprende de las reuniones (`voice_learnings`, `services/voice_learning.py`).
+  O sea: **Echo sí guarda biometría de voz**, opt-in, declarado en
+  /legal/privacidad. Quedan las herramientas manuales (renombrar, unir,
+  separar, reasignar).
 - **Deepgram streaming** WS: hoy usa el modo prerecorded por ventanas.
 - **OTA del ESP32**: campos `firmware_version`/`available_version` y heartbeat
   listos; falta el servidor de binarios.
-- **Notificaciones por email**: la arquitectura de notificaciones existe
-  (in-app); el transporte de email queda configurable a futuro.
+- **Mails**: salen por Resend (`RESEND_API_KEY`, `MAIL_FROM`) o SMTP
+  (`services/mailer.py`): "Olvidé mi contraseña", contacto, pedidos de plan y
+  tareas a gente de afuera. Sin configurar, van a la campanita de Becode.
 
 ### Backend terminado al que no se llega desde la web
 
-Estos endpoints están completos, testeados y montados en la API, pero **no
-tienen ninguna entrada en la interfaz**. Un usuario no puede alcanzarlos. O se
-les da UI o se borran; dejarlos así es deuda que se paga sola con el tiempo:
-
-| Qué | Dónde | Estado en la web |
-|---|---|---|
-| **Import de grabaciones** | `routers/imports.py` — `POST /api/meetings/{id}/import` | No hay un solo `<input type="file">` ni un `FormData` en todo `apps/web/src` |
-| **Comentarios** | `routers/comments.py` — 4 endpoints (crear, listar, resolver, borrar), con menciones `@Nombre` → notificaciones | Cero referencias en el frontend |
-| **Grafo de memoria** | `routers/memory.py` | **Parcial**: `GET /api/dashboard` y `GET /api/prepare-meeting` sí se usan. Quedan sin UI `/api/memory/entities`, el detalle de entidad, y los tres de reuniones relacionadas (listar, confirmar, rechazar) |
-
-Nota sobre el import: el pipeline de import funciona de punta a punta del lado
-del servidor. Lo único que falta es el botón.
+Queda uno: el **grafo de memoria** (`routers/memory.py`). `GET /api/dashboard`,
+`GET /api/prepare-meeting` y las reuniones relacionadas (en el Resumen de cada
+reunión) se usan; `/api/memory/entities` y el detalle de entidad no tienen
+pantalla. El import de grabaciones y los comentarios (en la pestaña Acta) ya
+la tienen.
 
 ### ⚠️ Echo corre en UN SOLO proceso. No lo escales sin leer esto
 
@@ -490,6 +489,11 @@ rojo: el bus encuentra cero suscriptores y retorna normal. Todo «anda», sólo
 que la transcripción en vivo no aparece. Es el tipo de falla que se busca
 durante días en el frontend.
 
+Red de seguridad: cada proceso toma un advisory lock de Postgres al arrancar
+(`services/singleton.py`). Si hay otro proceso vivo por más de 5 minutos (más
+que lo que dura un deploy), el log muestra `HAY OTRO PROCESO DE ECHO VIVO` cada
+10 minutos y `/api/health` devuelve `"single_instance": false`.
+
 Antes de escalar hay que mover el bus a un pub/sub real (Redis, NATS, LISTEN/
 NOTIFY de Postgres) y el rate limit a un store compartido. Ver
 [docs/architecture.md](docs/architecture.md).
@@ -498,18 +502,15 @@ NOTIFY de Postgres) y el rate limit a un store compartido. Ver
 
 - **Migraciones**: los índices HNSW de pgvector (`ix_segments_embedding`,
   `ix_memory_entities_embedding`) se crean por SQL crudo en la migración
-  inicial y **no están declarados en los modelos**. `alembic check` ya reporta
-  `Detected removed index` para los dos: es ruido esperado. El problema es que
-  `alembic revision --autogenerate` **va a generar un `drop_index` de ambos**;
-  si esa migración se aplica, la búsqueda semántica pasa a escaneo secuencial
-  sin ningún error visible. Hay comentarios de advertencia junto a las dos
-  columnas `embedding`. Si autogenerás, borrá el `drop_index` a mano.
-- **Routers opcionales que desaparecen en silencio**: `main.py` importa los
-  routers en un loop con `except ModuleNotFoundError: continue`. Hoy
-  `insights` figura en la lista y **el archivo no existe**, así que no se monta
-  y nadie se entera. Peor: ese `except` también se traga un
-  `ModuleNotFoundError` lanzado *dentro* de un router (una dependencia que
-  falta), y un router entero puede evaporarse de la API sin un solo log.
+  inicial y no están en los modelos. `alembic/env.py` los excluye de
+  autogenerate, así que `alembic check` queda limpio y el CI lo corre: si
+  tocás un modelo sin escribir la migración, el CI falla.
+- **Reinicios en medio de un trabajo**: el pipeline post-reunión y el acta
+  corren en memoria. Mientras trabajan laten cada minuto
+  (`services/jobs.py`); un barrido cada 5 minutos relanza una vez la reunión
+  cuyo latido se cortó hace más de 15 minutos y, si vuelve a pasar, la deja en
+  "failed" con el botón **Volver a procesar** (`POST
+  /api/meetings/{id}/reprocess`). Un acta cortada queda con **Regenerar**.
 - **Echo Bridge desde producción**: los `allowed_origins` por defecto son sólo
   `localhost`. Desde el dominio deployado el bridge responde **403** y la web
   ofrece el modo cloud como si no hubiera bridge. Hay que agregar el dominio a
@@ -517,15 +518,19 @@ NOTIFY de Postgres) y el rate limit a un store compartido. Ver
 
 ## Pendientes que dependen del usuario
 
-1. **Modelo real de acta** → Ajustes → Formato de acta (o `PUT
+1. **Backups**: variables `R2_*` y `BACKUP_PASSPHRASE` en Coolify
+   ([docs/backups.md](docs/backups.md)).
+2. **Mail**: `RESEND_API_KEY` y `MAIL_FROM` en Coolify.
+3. **Modelo real de acta** → Ajustes → Formato de acta (o `PUT
    /api/org/minutes-template`).
-2. **API keys** de LLM/STT/embeddings → Ajustes → IA.
-3. **Murmur**: indicar dónde está instalado (o el comando exacto) en la config
+4. **API keys** de LLM, STT y búsqueda en el `.env` (ver "Cómo se elige el
+   modelo de IA").
+5. **Murmur**: indicar dónde está instalado (o el comando exacto) en la config
    de Echo Bridge para que sea el motor local preferido. Si vas a usarlo desde
    el dominio de producción, agregá ese origin a `allowed_origins`.
-4. **Motivos de reunión** (institucional) → Ajustes → Motivos. La lista
+6. **Motivos de reunión** (institucional) → Ajustes → Motivos. La lista
    arranca vacía a propósito: la define cada institución.
-5. **`SUPERADMIN_EMAILS`** en el `.env` + reinicio de la API, si querés el
+7. **`SUPERADMIN_EMAILS`** en el `.env` + reinicio de la API, si querés el
    panel de organizaciones. No se otorga desde la UI.
-6. **Google** (`GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` + `API_PUBLIC_URL`),
+8. **Google** (`GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` + `API_PUBLIC_URL`),
    si querés login con Google o subida de actas a Drive.

@@ -1,5 +1,12 @@
 # Plan: transcripción fiel, quién habló, planes y créditos
 
+> **Documento histórico.** Es el plan con el que se hizo el trabajo y ya está
+> implementado. Algunos datos cambiaron después (por ejemplo, la IA de actas
+> hoy es Claude, no OpenAI, y el repo es `becodeb/echo`). Lo que vale hoy está
+> en el README y en el código; esto queda por las decisiones y su porqué, que
+> el código cita.
+
+
 Escrito el 30/9/2026 para que otra sesión lo implemente de punta a punta. **Lo
 que se haga acá va a producción cuando termine**: calidad de producción, tests,
 commits chicos, y confirmar con Bauti (el dueño) antes de cada deploy.

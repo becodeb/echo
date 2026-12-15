@@ -39,7 +39,11 @@ export interface OrgOut {
   role: string;
   /** Cuenta individual: organización de una sola persona. */
   is_personal?: boolean;
+  /** Qué secciones muestra el menú: colegio (familias, reportes), empresa (proyectos) o ambas. */
+  menu_mode?: MenuMode;
 }
+
+export type MenuMode = "colegio" | "empresa" | "ambas";
 
 export interface SessionOut {
   access_token: string;
@@ -640,3 +644,26 @@ export type LiveEvent =
   | { type: "limit"; code: string; message: string }
   | { type: "error"; code: string; message: string }
   | { type: "pong" };
+
+export interface CommentOut {
+  id: string;
+  meeting_id: string | null;
+  target_type: "minutes_block" | "segment" | "decision" | "action_item" | "meeting";
+  target_id: string;
+  text: string;
+  author_id: string;
+  author_name: string;
+  author_color: string;
+  resolved_at: string | null;
+  created_at: string;
+}
+
+export interface RelatedMeetingOut {
+  id: string;
+  meeting_id: string;
+  title: string;
+  started_at: string | null;
+  kind: string;
+  confirmed: boolean;
+  suggested_reason: string | null;
+}

@@ -116,23 +116,18 @@ NOTIFY de Postgres) y el rate limit a un store compartido. Hasta entonces:
 
 - **Puerto API 8787** (no 8000): en la máquina de desarrollo había otro
   servicio en 8000.
-- **Embeddings con dimensión fija 1536 + zero-padding**: pgvector exige dim
-  fija por columna; el padding con ceros preserva exactamente la similitud
-  coseno entre vectores del mismo provider.
-- **Diarización en el borde**: como el servidor jamás retiene audio, la
-  separación de hablantes ocurre donde el audio vive (bridge/dispositivo) y
-  viaja como `speaker_hint`; el servidor solo consolida.
-  Que quede claro qué **no** hay: no existe ninguna interfaz
-  `DiarizationProvider` ni ningún punto de extensión preparado para enchufar
-  un modelo de embeddings de voz. Agregar identificación automática de
-  hablantes (ECAPA/pyannote) es trabajo de diseño desde cero, no un plug-in.
-  El campo `diarization_provider` que se puede setear en Ajustes → IA se
-  persiste pero **nadie lo lee**: es config muerta.
-- **Voice profiles: schema sin implementación**. `SpeakerProfile`
-  (`models/meetings.py`) tiene columna de embedding y `consent_at`, y la
-  migración crea la tabla, pero ningún código la lee ni la escribe. No hay
-  endpoint para dar de alta un perfil ni nada que calcule ese embedding.
-  Es una tabla vacía esperando una feature que no está escrita.
+- **Embeddings con dimensión fija**: pgvector exige dim
+  fija por columna (384); a OpenAI se le pide esa dimensión y el resto se
+  corta o se rellena con ceros, que no cambia la distancia coseno.
+- **Quién habló**: en vivo, los `speaker_hint` del bridge o del dispositivo;
+  al finalizar, la pasada final separa las voces (ElevenLabs Scribe o Groq,
+  `services/diarization.py`) y "Mi voz" les pone nombre comparando cada voz con
+  las huellas de quienes grabaron la suya (`services/voiceprint.py`,
+  `services/voice_learning.py`). Detalle de qué se guarda en
+  [security.md](security.md).
+- **Trabajos largos y reinicios**: el pipeline post-reunión y el acta corren
+  en memoria y laten cada minuto; un barrido cada 5 minutos relanza o cierra
+  los que quedaron sin latido (`services/jobs.py`).
 - **Actas versionadas**: cada edición crea `MinutesVersion` nueva; editar un
   acta aprobada la vuelve a "en revisión". El acta generada guarda su
   verificación.
