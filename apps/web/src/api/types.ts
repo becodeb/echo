@@ -39,7 +39,11 @@ export interface OrgOut {
   role: string;
   /** Cuenta individual: organización de una sola persona. */
   is_personal?: boolean;
+  /** Qué secciones muestra el menú: colegio (familias, reportes), empresa (proyectos) o ambas. */
+  menu_mode?: MenuMode;
 }
+
+export type MenuMode = "colegio" | "empresa" | "ambas";
 
 export interface SessionOut {
   access_token: string;

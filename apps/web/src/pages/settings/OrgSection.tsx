@@ -7,6 +7,8 @@ import { Badge, Button, Input, Spinner } from "../../components/ui";
 import { useAuth } from "../../state/auth";
 import { CreateOrJoin } from "../OnboardingOrg";
 import { Block, ErrorText } from "./parts";
+import { MENU_MODES } from "../../lib/menu";
+import type { MenuMode } from "../../api/types";
 
 const ROLE_LABEL: Record<string, string> = {
   owner: "Dueño",
@@ -14,6 +16,43 @@ const ROLE_LABEL: Record<string, string> = {
   member: "Miembro",
   viewer: "Solo lectura",
 };
+
+/** Qué secciones ve la organización en el menú. Sólo esconde; no borra nada. */
+function MenuModeBlock() {
+  const { activeOrg, refreshSession } = useAuth();
+  const current = activeOrg?.menu_mode ?? "ambas";
+  const save = useMutation({
+    mutationFn: (mode: MenuMode) => api("/api/org/menu-mode", { method: "PUT", body: JSON.stringify({ mode }) }),
+    onSuccess: () => refreshSession(),
+  });
+  return (
+    <Block
+      id="org-menu"
+      title="Qué muestra el menú"
+      hint="Escondé lo que tu organización no usa. No se borra nada: se puede volver a mostrar cuando quieras."
+    >
+      <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Qué muestra el menú">
+        {MENU_MODES.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={current === option.value}
+            disabled={save.isPending}
+            onClick={() => save.mutate(option.value)}
+            className={`min-w-40 flex-1 rounded-2xl border px-3.5 py-2.5 text-left text-sm transition-colors ${
+              current === option.value ? "border-ink-900 bg-ink-50" : "border-ink-100 hover:border-ink-300"
+            }`}
+          >
+            <span className="block font-medium text-ink-800">{option.label}</span>
+            <span className="block text-xs text-ink-500">{option.hint}</span>
+          </button>
+        ))}
+      </div>
+      {save.isError && <ErrorText error={save.error} fallback="No se pudo guardar" />}
+    </Block>
+  );
+}
 
 /** Desde la cuenta individual: sumarse al colegio con un código, o dar de alta la institución. */
 function JoinOrCreate() {
@@ -67,6 +106,8 @@ export function OrgSection() {
       />
 
       {activeOrg?.is_personal && <JoinOrCreate />}
+
+      {manages && !activeOrg?.is_personal && <MenuModeBlock />}
 
       <Block
         id="org-members"

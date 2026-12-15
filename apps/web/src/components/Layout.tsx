@@ -19,6 +19,7 @@ import { closeSettings, usePageLocation } from "../pages/settings/pageLocation";
 // El panel de preguntas trae react-markdown: se baja recién al abrirlo, no al entrar.
 const AskPanel = lazy(() => import("./AskPanel").then((module) => ({ default: module.AskPanel })));
 import { CreditDots, effectivePlan, PLAN_NAME, useBilling } from "./billing";
+import { visibleInMenu } from "../lib/menu";
 
 interface NavItem {
   to: string;
@@ -45,6 +46,7 @@ const NAV_SCHOOL: NavItem[] = [
   { to: "/projects", label: "Proyectos", icon: "projects" },
   { to: "/reports", label: "Reportes", icon: "reports" },
 ];
+
 
 /** Título de la barra de arriba según la ruta (como el de cada página de ElevenLabs). */
 function pageTitle(pathname: string): string {
@@ -178,9 +180,11 @@ export function Layout({ children }: { children: ReactNode }) {
           {/* "Colegio" (personas, familias, proyectos, reportes) no va en una cuenta individual. */}
           {!activeOrg?.is_personal && (
             <>
-              <p className={`px-2.5 pb-1.5 pt-5 text-[12px] font-medium text-ink-400 ${collapsed ? "md:hidden" : ""}`}>Colegio</p>
+              <p className={`px-2.5 pb-1.5 pt-5 text-[12px] font-medium text-ink-400 ${collapsed ? "md:hidden" : ""}`}>
+                {activeOrg?.menu_mode === "empresa" ? "Organización" : "Colegio"}
+              </p>
               {collapsed && <div className="hidden pt-4 md:block" />}
-              {NAV_SCHOOL.map(navLink)}
+              {NAV_SCHOOL.filter((item) => visibleInMenu(item.to, activeOrg?.menu_mode)).map(navLink)}
             </>
           )}
           <p className={`px-2.5 pb-1.5 pt-5 text-[12px] font-medium text-ink-400 ${collapsed ? "md:hidden" : ""}`}>Cuenta</p>
