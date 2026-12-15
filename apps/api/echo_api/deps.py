@@ -238,6 +238,18 @@ def can_edit_meeting(ctx: OrgContext, meeting: Meeting) -> bool:
 
 # ── Rate limiting simple en memoria (por proceso) ────────────────
 _buckets: dict[str, deque] = defaultdict(deque)
+# Cada tanto se tiran las claves que ya no tienen nada en la ventana: la clave
+# lleva IP o email, así que sin esto el dict crecía para siempre (una entrada
+# por cada IP que alguna vez intentó entrar).
+_PRUNE_EVERY = 1000
+_MAX_WINDOW_SECONDS = 3600
+_calls = 0
+
+
+def _prune_buckets(now: float) -> None:
+    stale = [key for key, bucket in _buckets.items() if not bucket or now - bucket[-1] > _MAX_WINDOW_SECONDS]
+    for key in stale:
+        del _buckets[key]
 
 
 def require_paid(ctx: "OrgContext", what: str) -> None:
@@ -253,7 +265,11 @@ def rate_limit(key: str, limit: int, window_seconds: int = 60) -> None:
 
     if get_settings().echo_env == "test":
         return  # la suite crea muchos usuarios; el limite se prueba aparte
+    global _calls
     now = time.monotonic()
+    _calls += 1
+    if _calls % _PRUNE_EVERY == 0:
+        _prune_buckets(now)
     bucket = _buckets[key]
     while bucket and now - bucket[0] > window_seconds:
         bucket.popleft()

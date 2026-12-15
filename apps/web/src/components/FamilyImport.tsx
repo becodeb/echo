@@ -17,7 +17,7 @@ interface ImportResult {
 /**
  * Cargar alumnos y familias desde la planilla del colegio (CSV de Excel o de
  * Google Sheets). Primero muestra qué va a crear; recién al confirmar guarda.
- * Lo ven los directivos (routers/families.py, import_families).
+ * Lo ven los directivos (routers/families/, import_families).
  */
 export function FamilyImportButton() {
   const queryClient = useQueryClient();
