@@ -208,6 +208,10 @@ async def _run(meeting_id: uuid.UUID) -> None:
             f"[{format_ms(b.at_ms)}] {b.kind.upper()}: {b.note or '(sin nota)'}" for b in bookmarks
         )
 
+    # Lo de arriba (ajustes, transcript, nóminas) debería ser 1 a 2 s: el 16/12
+    # entre "transcripcion" y "nombres" se iban 29 s y no se sabía en qué.
+    mark("preparacion")
+
     if not lines:
         # reunión sin transcript: completar directamente
         await _finish(meeting_id, skipped + ["sin_transcript"])
@@ -223,6 +227,7 @@ async def _run(meeting_id: uuid.UUID) -> None:
         # provider: con él, ningún nombre le llega a la IA.
         async with SessionLocal() as db:
             provider = await protect(db, org_id, provider, meeting_id, created_by)
+        mark("privacidad")
         # Nombres para las personas que la voz no reconoció, deducidos de la
         # conversación. Va antes de todo lo demás para que el acta y el
         # resumen ya digan quién dijo qué.

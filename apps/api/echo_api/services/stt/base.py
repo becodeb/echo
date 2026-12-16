@@ -13,8 +13,12 @@ texto). Acá viven los providers cloud y el fake para tests.
 from __future__ import annotations
 
 import io
+import logging
+import re
 import struct
 from dataclasses import dataclass, field
+
+log = logging.getLogger("echo.stt")
 
 
 @dataclass
@@ -136,25 +140,107 @@ class FallbackSttProvider(TranscriptionProvider):
 # sin esto el tramo se perdía.
 RATE_LIMIT_RETRIES = 3
 RATE_LIMIT_MAX_WAIT = 20.0
+# Sin decir hasta cuándo, un cupo agotado se vuelve a probar a los 10 min.
+QUOTA_BLOCK_SECONDS = 600.0
+QUOTA_BLOCK_MAX = 3600.0
+
+
+def _asked_wait(response) -> float | None:
+    """Lo que pide esperar la API, sin tope: header Retry-After o el texto
+    "try again in 14m24s" que manda Groq en el cuerpo."""
+    if response is None:
+        return None
+    raw = response.headers.get("retry-after")
+    if raw is not None:
+        try:
+            return float(raw)
+        except ValueError:
+            pass
+    try:
+        text = response.text
+    except Exception:  # noqa: BLE001 - un cuerpo raro no rompe el reintento
+        return None
+    match = re.search(r"try again in (?:(\d+)h)?(?:(\d+)m)?(?:([\d.]+)s)?", text or "")
+    if not match or not any(match.groups()):
+        return None
+    hours, minutes, seconds = match.groups()
+    return int(hours or 0) * 3600 + int(minutes or 0) * 60 + float(seconds or 0)
 
 
 def retry_after_seconds(response) -> float:
     """Cuánto esperar antes de reintentar un 429 (header Retry-After, o 2 s)."""
-    raw = response.headers.get("retry-after") if response is not None else None
-    try:
-        wait = float(raw) if raw is not None else 2.0
-    except ValueError:
+    wait = _asked_wait(response)
+    if wait is None:
         wait = 2.0
     return max(0.5, min(wait, RATE_LIMIT_MAX_WAIT))
 
 
+# Un 429 que no se arregla esperando unos segundos: el tope del día de Groq
+# gratis ("requests per day (RPD): Limit 100"), o la cuenta sin crédito. El
+# 16/12 cada tramo en vivo esperaba 3 × 20 s y se reintentaba 3 veces más: 3
+# minutos por tramo, con la API diciendo que no por 14 minutos.
+_QUOTA_HINTS = ("per day", "(rpd)", "insufficient_quota", "no credits", "quota")
+# Hasta cuándo no se le pide nada a esa API con esa clave (url, clave) → reloj.
+_blocked_until: dict[tuple[str, str], float] = {}
+BLOCKED_HEADER = "x-echo-quota-blocked"
+
+
+def is_quota_exhausted(response) -> bool:
+    """Este 429 es de cupo (del día o sin crédito): reintentar no sirve."""
+    if response is None or response.status_code != 429:
+        return False
+    if response.headers.get(BLOCKED_HEADER):
+        return True
+    wait = _asked_wait(response)
+    if wait is not None and wait > RATE_LIMIT_MAX_WAIT * 3:
+        return True
+    try:
+        text = (response.text or "").lower()
+    except Exception:  # noqa: BLE001
+        return False
+    return any(hint in text for hint in _QUOTA_HINTS)
+
+
+def _block_key(url: str, kwargs: dict) -> tuple[str, str]:
+    headers = kwargs.get("headers") or {}
+    auth = headers.get("Authorization") or headers.get("xi-api-key") or headers.get("x-api-key") or ""
+    return url, auth
+
+
 async def post_with_rate_limit(client, url: str, **kwargs):
-    """POST que, ante un 429, espera lo que pide la API y reintenta."""
+    """POST que, ante un 429, espera lo que pide la API y reintenta.
+
+    Si el 429 es de cupo (`is_quota_exhausted`) no reintenta, y hasta que la
+    API diga (o 10 min) los pedidos con esa clave vuelven al instante con un
+    429 propio, sin gastar ni esperar.
+    """
     import asyncio
+    import time
+
+    import httpx
+
+    key = _block_key(url, kwargs)
+    until = _blocked_until.get(key)
+    if until is not None:
+        if time.monotonic() < until:
+            return httpx.Response(
+                429,
+                headers={BLOCKED_HEADER: "1", "retry-after": str(int(until - time.monotonic()) + 1)},
+                text="Echo: cupo agotado en el proveedor, no se reintenta hasta que se renueve",
+                request=httpx.Request("POST", url),
+            )
+        _blocked_until.pop(key, None)
 
     for attempt in range(RATE_LIMIT_RETRIES + 1):
         response = await client.post(url, **kwargs)
-        if response.status_code != 429 or attempt == RATE_LIMIT_RETRIES:
+        if response.status_code != 429:
+            return response
+        if is_quota_exhausted(response):
+            wait = _asked_wait(response)
+            _blocked_until[key] = time.monotonic() + min(wait if wait else QUOTA_BLOCK_SECONDS, QUOTA_BLOCK_MAX)
+            log.warning("cupo agotado en %s: no se reintenta por %.0f s", url, _blocked_until[key] - time.monotonic())
+            return response
+        if attempt == RATE_LIMIT_RETRIES:
             return response
         await asyncio.sleep(retry_after_seconds(response))
     return response

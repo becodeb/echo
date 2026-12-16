@@ -21,6 +21,7 @@ from echo_api.services import diarization
 from echo_api.services.diarization import common as diarization_common
 from echo_api.services.diarization import final_pass, people
 from echo_api.services import recording as rec
+from echo_api.services.stt import base
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -203,6 +204,7 @@ def test_if_groq_fails_the_audio_goes_nowhere_else_and_is_retried(client, monkey
 
     _sql("UPDATE meetings SET status = 'completed' WHERE id = :id", id=str(meeting_id))
     _FakeApis.groq_status = 200
+    base._blocked_until.clear()  # pasó el tiempo que pidió la API
     assert asyncio.run(diarization.retry_pending_text()) == 1
     monkeypatch.undo()
     rows, meeting = _transcript(client, user, meeting_id)
@@ -241,6 +243,7 @@ def test_if_elevenlabs_fails_people_stay_pending_and_are_retried(client, monkeyp
 
     _sql("UPDATE meetings SET status = 'completed' WHERE id = :id", id=str(meeting_id))
     _FakeApis.scribe_status = 200
+    base._blocked_until.clear()  # pasó el tiempo que pidió la API
     assert asyncio.run(diarization.retry_pending_people()) == 1
     monkeypatch.undo()
     rows, meeting = _transcript(client, user, meeting_id)
@@ -261,6 +264,7 @@ def test_a_transcript_corrected_by_hand_is_not_overwritten_by_the_retry(client, 
     _sql("UPDATE transcript_segments SET edited = true, text = 'Hola, soy Vanina (corregido).' WHERE meeting_id = :id"
          " AND seq = 1", id=str(meeting_id))
     _FakeApis.scribe_status = 200
+    base._blocked_until.clear()  # pasó el tiempo que pidió la API
     assert asyncio.run(diarization.retry_pending_people()) == 0
     monkeypatch.undo()
     rows, meeting = _transcript(client, user, meeting_id)
@@ -277,6 +281,7 @@ def test_a_correction_made_while_scribe_works_is_not_lost(client, monkeypatch):
     asyncio.run(diarization.diarize_meeting(meeting_id))
     _sql("UPDATE meetings SET status = 'completed' WHERE id = :id", id=str(meeting_id))
     _FakeApis.scribe_status = 200
+    base._blocked_until.clear()  # pasó el tiempo que pidió la API
     real_scribe = people._scribe
 
     async def slow_scribe(*args):
