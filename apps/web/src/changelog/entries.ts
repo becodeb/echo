@@ -54,6 +54,27 @@ const D1 = "2026-12-15";
 
 export const RELEASES: Release[] = [
   {
+    date: "2026-12-16",
+    title: "Cuando el servicio de transcripción llega a su tope, Echo no se cuelga esperando",
+    summary:
+      "Si el servicio que transcribe en vivo llega a su límite del día, Echo lo dice claro en la reunión y deja de insistir. Antes cada pedazo rechazado se reintentaba durante tres minutos. El audio se sigue guardando y la transcripción completa sale igual al finalizar.",
+    items: [
+      {
+        id: "stt-cupo-diario",
+        area: "confiabilidad",
+        title: "Aviso claro cuando se acaba el cupo de transcripción en vivo",
+        summary:
+          "En vez de \"la transcripción en vivo se demora\", la reunión avisa que se llegó al límite del día. Echo no vuelve a pedirle nada a ese servicio hasta que el cupo se renueva.",
+      },
+      {
+        id: "tiempos-cierre",
+        area: "por-dentro",
+        title: "Más detalle de cuánto tarda cada paso al finalizar",
+        summary: "Se mide por separado la preparación y la protección de nombres, para encontrar qué demora el cierre.",
+      },
+    ],
+  },
+  {
     date: D1,
     title: "Backups que avisan si fallan y más orden por dentro",
     summary:

@@ -172,3 +172,67 @@ def test_elevenlabs_never_gets_a_live_chunk():
     provider = get_stt_provider("elevenlabs", "k")
     with pytest.raises(RuntimeError):
         asyncio.run(provider.transcribe_chunk(bytes(3200), 16000, "es"))
+
+
+def test_groq_daily_limit_is_not_retried_and_blocks_until_reset(monkeypatch):
+    # 16/12: con el tope del día de Groq gratis cada tramo en vivo esperaba
+    # 3 × 20 s por intento. Un 429 de cupo vuelve enseguida y, hasta que la API
+    # diga, no se le vuelve a pedir nada con esa clave.
+    import pytest
+
+    from echo_api.services.stt import base
+
+    base._blocked_until.clear()
+    waits: list[float] = []
+
+    async def no_sleep(seconds):
+        waits.append(seconds)
+
+    monkeypatch.setattr(asyncio, "sleep", no_sleep)
+    body = {
+        "error": {
+            "message": "Rate limit reached for model `whisper-large-v3-turbo` in organization `org_x` service tier "
+            "`on_demand` on requests per day (RPD): Limit 100, Used 100, Requested 1. Please try again in 14m24s.",
+            "type": "requests",
+        }
+    }
+
+    class DailyLimited(_Capture):
+        async def post(self, url, headers=None, data=None, files=None):
+            _Capture.sent.append(dict(data or {}))
+            return httpx.Response(429, json=body, request=httpx.Request("POST", url))
+
+    _Capture.sent = []
+    monkeypatch.setattr(httpx, "AsyncClient", DailyLimited)
+    provider = get_stt_provider("groq", "k")
+    with pytest.raises(httpx.HTTPStatusError) as first:
+        asyncio.run(provider.transcribe_chunk(bytes(3200), 16000, "es"))
+    assert base.is_quota_exhausted(first.value.response)
+    assert waits == [] and len(_Capture.sent) == 1
+    # El siguiente tramo ni sale: 429 propio, al instante.
+    with pytest.raises(httpx.HTTPStatusError) as second:
+        asyncio.run(provider.transcribe_chunk(bytes(3200), 16000, "es"))
+    assert base.is_quota_exhausted(second.value.response)
+    assert len(_Capture.sent) == 1
+    # Otra clave sí sale.
+    with pytest.raises(httpx.HTTPStatusError):
+        asyncio.run(get_stt_provider("groq", "otra").transcribe_chunk(bytes(3200), 16000, "es"))
+    assert len(_Capture.sent) == 2
+    base._blocked_until.clear()
+
+
+def test_quota_detection_reads_wait_and_hints():
+    from echo_api.services.stt import base
+
+    request = httpx.Request("POST", "https://x")
+    assert base._asked_wait(httpx.Response(429, text="Please try again in 1h2m3.5s.", request=request)) == 3723.5
+    assert base._asked_wait(httpx.Response(429, text="try again in 2.1s", request=request)) == 2.1
+    assert base.retry_after_seconds(httpx.Response(429, text="try again in 3s", request=request)) == 3.0
+    # Un 429 por minuto se sigue reintentando como siempre.
+    per_minute = httpx.Response(
+        429, text="Rate limit reached on requests per minute (RPM): Limit 20. Please try again in 2.5s.", request=request
+    )
+    assert not base.is_quota_exhausted(per_minute)
+    no_credits = httpx.Response(429, json={"error": {"message": "You have no credits remaining."}}, request=request)
+    assert base.is_quota_exhausted(no_credits)
+    assert base.is_quota_exhausted(httpx.Response(429, headers={"retry-after": "900"}, request=request))

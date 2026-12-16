@@ -90,6 +90,17 @@ def prepare_database():
     yield
 
 
+@pytest.fixture(autouse=True)
+def forget_quota_blocks():
+    """Un 429 de cupo bloquea esa clave unos minutos (services/stt/base.py):
+    entre tests no se arrastra."""
+    from echo_api.services.stt import base
+
+    base._blocked_until.clear()
+    yield
+    base._blocked_until.clear()
+
+
 @pytest.fixture()
 def client(prepare_database):
     from starlette.testclient import TestClient

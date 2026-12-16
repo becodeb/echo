@@ -49,6 +49,7 @@ from ..services import plans
 from ..services.plans import record_usage, stt_cost
 from ..services.recording import PcmWriter, is_enabled, pcm_path, update_state
 from ..services.stt import get_stt_provider
+from ..services.stt.base import is_quota_exhausted
 from ..services.stt.windowing import find_cut
 from ..services.stt.channels import (
     attribute_speaker,
@@ -322,6 +323,7 @@ async def meeting_ws(websocket: WebSocket, meeting_id: uuid.UUID):
         # 02:10 de la reunión eb3ce903), y con pista "uno dos tres probando"
         # salía 12 veces en vez de 5 (bench/casos/2026-09-30).
         result = None
+        quota = False
         for attempt, wait in enumerate((*LIVE_RETRY_WAITS, None)):
             try:
                 result = await stt_provider.transcribe_chunk(
@@ -329,6 +331,11 @@ async def meeting_ws(websocket: WebSocket, meeting_id: uuid.UUID):
                 )
                 break
             except Exception as exc:  # provider caído: avisar sin matar la reunión
+                quota = is_quota_exhausted(getattr(exc, "response", None))
+                if quota:
+                    # Tope del día o sin crédito: reintentar solo gasta tiempo.
+                    log.warning("stt cloud sin cupo, no se reintenta: %s", str(exc)[:200])
+                    break
                 log.warning("stt cloud error (intento %d): %s", attempt + 1, exc)
                 if wait is not None:
                     await asyncio.sleep(wait)
@@ -340,9 +347,14 @@ async def meeting_ws(websocket: WebSocket, meeting_id: uuid.UUID):
                     channel,
                     {
                         "type": "warning",
-                        "code": "stt_error",
-                        "message": "La transcripción en vivo se demora. El audio se sigue guardando y "
-                        "se transcribe completo al finalizar.",
+                        "code": "stt_quota" if quota else "stt_error",
+                        "message": (
+                            "Se llegó al límite de transcripción en vivo del servicio por hoy. El audio se "
+                            "sigue guardando y la transcripción completa sale al finalizar."
+                            if quota
+                            else "La transcripción en vivo se demora. El audio se sigue guardando y "
+                            "se transcribe completo al finalizar."
+                        ),
                     },
                 )
             return None
