@@ -8,6 +8,8 @@
  * del frame en tránsito.
  */
 
+import { StreamResampler } from "./resample";
+
 export interface AudioSource {
   start(onFrame: (pcm16: Int16Array) => void, onLevel: (level: number) => void): Promise<void>;
   stop(): Promise<void>;
@@ -260,8 +262,8 @@ export class SystemAudioSource implements AudioSource {
     });
     merger.connect(this.node);
 
-    const inputRate = this.context.sampleRate;
-    const ratio = inputRate / TARGET_SAMPLE_RATE;
+    const resampleLeft = new StreamResampler(this.context.sampleRate, TARGET_SAMPLE_RATE);
+    const resampleRight = new StreamResampler(this.context.sampleRate, TARGET_SAMPLE_RATE);
     let pending = new Float32Array(0);
     const FRAME_SAMPLES = 1600;
 
@@ -278,16 +280,14 @@ export class SystemAudioSource implements AudioSource {
       }
       onLevel(Math.min(1, Math.sqrt(sum / left.length) * 4));
 
-      const outLength = Math.floor(left.length / ratio);
-      const mergedLeft = new Float32Array(pending.length + outLength);
-      const mergedRight = new Float32Array(pendingRight.length + outLength);
+      const newLeft = resampleLeft.process(left);
+      const newRight = resampleRight.process(right);
+      const mergedLeft = new Float32Array(pending.length + newLeft.length);
+      const mergedRight = new Float32Array(pendingRight.length + newRight.length);
       mergedLeft.set(pending);
+      mergedLeft.set(newLeft, pending.length);
       mergedRight.set(pendingRight);
-      for (let index = 0; index < outLength; index++) {
-        const source = Math.floor(index * ratio);
-        mergedLeft[pending.length + index] = left[source];
-        mergedRight[pendingRight.length + index] = right[source];
-      }
+      mergedRight.set(newRight, pendingRight.length);
       let offset = 0;
       while (mergedLeft.length - offset >= FRAME_SAMPLES) {
         // Intercalado L,R,L,R… El servidor separa los canales para atribuir

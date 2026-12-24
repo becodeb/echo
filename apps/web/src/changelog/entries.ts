@@ -102,6 +102,13 @@ export const RELEASES: Release[] = [
         visuals: [{ after: img(D2, "aviso-after"), caption: "El aviso de la política actualizada, que se acepta una sola vez." }],
         link: { to: "/legal/privacidad", label: "Leer la página de privacidad" },
       },
+      {
+        id: "audio-de-llamadas-completo",
+        area: "confiabilidad",
+        title: "El audio de las llamadas se graba completo",
+        summary:
+          "Al grabar el micrófono junto con el audio de la computadora se perdía un 1,5 % del sonido y quedaba algo distorsionado. Ahora llega entero a la transcripción.",
+      },
     ],
   },
   {
