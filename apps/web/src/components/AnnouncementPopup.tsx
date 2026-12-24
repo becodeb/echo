@@ -15,7 +15,7 @@ interface NotificationItem {
 
 /**
  * Avisos de la plataforma ("la transcripción ahora es más precisa"). Salen una
- * sola vez por persona: al cerrarlos, el servidor los marca leídos en todas sus
+ * sola vez por persona: al cerrarlos (o aceptarlos, si son de las políticas), el servidor los marca leídos en todas sus
  * sedes (routers/notifications.py), así no vuelven en otro dispositivo.
  */
 export function AnnouncementPopup() {
@@ -36,15 +36,19 @@ export function AnnouncementPopup() {
   );
   if (!announcement) return null;
 
-  const close = () => {
-    setDismissed((current) => new Set(current).add(announcement.id));
+  // Un cambio en las políticas se acepta: con la cruz se posterga y vuelve a
+  // salir la próxima vez. Los demás avisos se dan por leídos al cerrarlos.
+  const policy = !!announcement.link?.startsWith("/legal/");
+  const postpone = () => setDismissed((current) => new Set(current).add(announcement.id));
+  const accept = () => {
+    postpone();
     void api(`/api/notifications/${announcement.id}/read`, { method: "POST" })
       .then(() => queryClient.invalidateQueries({ queryKey: ["notifications"] }))
       .catch(() => {});
   };
 
   return (
-    <Modal open onClose={close} title="Novedades en Echo">
+    <Modal open onClose={policy ? postpone : accept} title={policy ? "Políticas de Echo" : "Novedades en Echo"}>
       <div className="space-y-4 text-center">
         <span className="inline-block text-accent-600">
           <EchoFace mood="done" size={56} />
@@ -58,11 +62,11 @@ export function AnnouncementPopup() {
             rel="noreferrer"
             className="inline-block text-sm font-medium text-ink-900 underline underline-offset-2"
           >
-            Leer más
+            {policy ? "Ver la política" : "Leer más"}
           </a>
         )}
-        <Button onClick={close} className="w-full">
-          Entendido
+        <Button onClick={accept} className="w-full">
+          {policy ? "Aceptar" : "Entendido"}
         </Button>
       </div>
     </Modal>

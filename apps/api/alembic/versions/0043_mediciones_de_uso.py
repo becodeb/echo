@@ -2,7 +2,7 @@
 
 La página de privacidad promete avisar dentro de Echo antes de que se aplique
 un cambio importante. Por eso va el aviso acá, y de cada persona no se guarda
-nada hasta que lo cierra (routers/ui_usage.py). Quien se registre después no lo
+nada hasta que lo acepta (routers/ui_usage.py). Quien se registre después no lo
 recibe: acepta la página de privacidad nueva al crear la cuenta.
 
 Revision ID: 0043
@@ -53,10 +53,8 @@ def upgrade() -> None:
         f"""
         INSERT INTO notifications (id, user_id, organization_id, kind, title, body, link, created_at, updated_at)
         SELECT gen_random_uuid(), m.user_id, m.organization_id, '{KIND}',
-               'Vamos a medir qué partes de Echo se usan',
-               'Para mejorar Echo vamos a contar qué pantallas y botones se usan. No se guarda nada de lo que '
-               'se dice o se escribe en Echo, ni tu nombre o tu email junto a esos datos. '
-               'Está explicado en la página de privacidad.',
+               'Actualizamos nuestra política de privacidad',
+               'Sumamos cómo usamos las estadísticas de uso de la aplicación para seguir mejorando Echo.',
                '/legal/privacidad', now(), now()
         FROM organization_members m
         JOIN users u ON u.id = m.user_id AND u.deleted_at IS NULL

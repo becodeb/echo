@@ -43,8 +43,8 @@ export function PrivacySection() {
             «● Grabando». Avisá a quienes participan que la reunión se transcribe.
           </li>
           <li>
-            <strong className="text-ink-800">Contamos qué partes de Echo se usan</strong> para mejorarlo: pantallas y
-            botones, sin tu nombre ni nada de lo que se dice o se escribe.
+            <strong className="text-ink-800">Estadísticas de uso para mejorar Echo:</strong> qué pantallas y botones
+            sirven, sin tu nombre ni nada de lo que se dice o se escribe.
           </li>
         </ul>
         <p className="mt-4 text-sm">

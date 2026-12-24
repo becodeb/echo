@@ -247,22 +247,22 @@ function Privacy() {
         </ul>
       </Section>
 
-      <Section title="Mediciones de uso">
+      <Section title="Estadísticas de uso">
         <p>
-          Para saber qué conviene mejorar, Echo cuenta cómo se usa la aplicación cuando entrás con tu cuenta:
+          Como la mayoría de las aplicaciones, Echo lleva estadísticas de uso para saber qué conviene mejorar cuando se usa con una cuenta:
         </p>
         <ul>
           <li>
-            <strong>Qué se mide:</strong> qué pantallas se abren y desde dónde, cuánto tiempo están a la vista, qué
+            <strong>Qué incluyen:</strong> qué pantallas se abren y desde dónde, cuánto tiempo están a la vista, qué
             botones se ven y cuáles se tocan, si una acción falló, si es un celular o una computadora, tu rol y tu
             organización.
           </li>
           <li>
-            <strong>Qué no se mide:</strong> nada de lo que se dice o se escribe en Echo. No se guardan textos,
+            <strong>Qué no incluyen:</strong> nada de lo que se dice o se escribe en Echo. No se guardan textos,
             búsquedas, nombres, ni qué reunión, familia o persona estabas viendo.
           </li>
           <li>
-            <strong>Sin tu nombre ni tu email:</strong> las mediciones llevan un código en su lugar, que sirve para no
+            <strong>Sin tu nombre ni tu email:</strong> llevan un código en su lugar, que sirve para no
             contar dos veces a la misma persona. Becode las mira como totales, con ayuda de Claude (Anthropic).
           </li>
           <li>

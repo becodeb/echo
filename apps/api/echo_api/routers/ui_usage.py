@@ -63,7 +63,7 @@ async def record(
     x_organization_id: str | None = Header(default=None),
 ) -> None:
     rate_limit(f"ui-events:{user.id}", BATCHES_PER_MINUTE)
-    # Hasta que cierra el aviso no se guarda nada de esa persona (migración 0043).
+    # Hasta que acepta el aviso no se guarda nada de esa persona (migración 0043).
     unaware = select(Notification.id).where(
         Notification.user_id == user.id, Notification.kind == NOTICE_KIND, Notification.read_at.is_(None)
     )

@@ -61,7 +61,7 @@ El build publica la lista completa en `/ui-catalog.json`.
 - Quién fue: va un HMAC del usuario con `JWT_SECRET` (si se cambia, las
   personas se cuentan de nuevo).
 - Pantallas sin sesión, links compartidos y el panel de Becode.
-- Nada de quien todavía no cerró el aviso de la migración 0043, porque la
+- Nada de quien todavía no aceptó el aviso de la migración 0043, porque la
   página de privacidad promete avisar antes.
 
 Las filas (`ui_events`) se borran a los 180 días.
