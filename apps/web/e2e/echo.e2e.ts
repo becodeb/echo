@@ -72,6 +72,8 @@ test("novedades muestra los cambios con capturas de antes y después", async ({ 
   await page.goto("/changelog");
   await expect(page.getByRole("heading", { name: "Qué cambió en Echo" })).toBeVisible();
   const card = page.locator("#reportes-csv-pdf");
+  // Las capturas se cargan recién al acercarse: hasta entonces no ocupan lugar.
+  await card.scrollIntoViewIfNeeded();
   await expect(card.getByRole("img", { name: /antes/ })).toBeVisible();
   await card.getByRole("radio", { name: "Lado a lado" }).first().click();
   await expect(card.getByRole("img", { name: /después/ }).first()).toBeVisible();
