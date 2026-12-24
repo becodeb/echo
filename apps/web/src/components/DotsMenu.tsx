@@ -7,7 +7,16 @@ export interface DotsMenuItem {
 }
 
 /** Los tres puntitos: un menú chico que se abre al tocarlos y se cierra al tocar afuera o con Escape. */
-export function DotsMenu({ label, items }: { label: string; items: DotsMenuItem[] }) {
+export function DotsMenu({
+  uiId,
+  label,
+  items,
+}: {
+  /** Nombre para las mediciones de uso; lo pone el build (vite/uiIds.ts). */
+  uiId?: string;
+  label: string;
+  items: DotsMenuItem[];
+}) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -36,6 +45,7 @@ export function DotsMenu({ label, items }: { label: string; items: DotsMenuItem[
       <button
         ref={button}
         type="button"
+        data-ui={uiId}
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
@@ -60,6 +70,7 @@ export function DotsMenu({ label, items }: { label: string; items: DotsMenuItem[
               key={item.label}
               type="button"
               role="menuitem"
+              data-ui={uiId && `${uiId} › ${item.label}`}
               onClick={() => {
                 setOpen(false);
                 item.onSelect();

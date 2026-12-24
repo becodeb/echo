@@ -26,12 +26,15 @@ export interface Group {
 }
 
 export function Chip({
+  uiId,
   active,
   disabled,
   title,
   onClick,
   children,
 }: {
+  /** Nombre para las mediciones de uso; lo pone el build (vite/uiIds.ts). */
+  uiId?: string;
   active: boolean;
   disabled?: boolean;
   title?: string;
@@ -41,6 +44,7 @@ export function Chip({
   return (
     <button
       type="button"
+      data-ui={uiId}
       aria-pressed={active}
       disabled={disabled}
       title={title}

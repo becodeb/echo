@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
+import { trackClick } from "../lib/usage";
 import { formatMs } from "./ui";
 
 interface SearchResults {
@@ -19,6 +20,11 @@ interface Action {
   hint?: string;
   run: () => void;
 }
+
+// Para las mediciones: qué clase de resultado se eligió, nunca su texto.
+const RESULT_KIND: Record<string, string> = {
+  m: "reunión", p: "proyecto", u: "persona", d: "decisión", t: "transcripción",
+};
 
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [query, setQuery] = useState("");
@@ -94,6 +100,11 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     })),
   ];
 
+  const uiId = (action: Action) =>
+    staticActions.includes(action)
+      ? `Buscador · ${action.label}`
+      : `Buscador · resultado: ${RESULT_KIND[action.id.split("-")[0]] ?? "otro"}`;
+
   useEffect(() => {
     setSelected(0);
   }, [query, data]);
@@ -120,6 +131,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
               event.preventDefault();
               setSelected((current) => Math.max(current - 1, 0));
             } else if (event.key === "Enter" && results[selected]) {
+              trackClick(uiId(results[selected]));
               results[selected].run();
             } else if (event.key === "Escape") {
               onClose();
@@ -136,6 +148,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
           {results.map((action, index) => (
             <li key={action.id} role="option" aria-selected={index === selected}>
               <button
+                data-ui={uiId(action)}
                 onClick={action.run}
                 onMouseEnter={() => setSelected(index)}
                 className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-sm ${

@@ -4,11 +4,14 @@
  */
 
 export function SegmentedToggle<T extends string>({
+  uiId,
   value,
   onChange,
   options,
   ariaLabel,
 }: {
+  /** Nombre para las mediciones de uso; lo pone el build (vite/uiIds.ts). */
+  uiId?: string;
   value: T;
   onChange: (value: T) => void;
   options: [{ value: T; label: string }, { value: T; label: string }];
@@ -31,6 +34,7 @@ export function SegmentedToggle<T extends string>({
           key={option.value}
           type="button"
           role="radio"
+          data-ui={uiId && `${uiId} › ${option.value}`}
           aria-checked={value === option.value}
           onClick={() => onChange(option.value)}
           className={`relative z-10 min-h-10 rounded-full px-4 py-2 text-sm font-semibold transition-colors duration-200 ${
@@ -45,11 +49,14 @@ export function SegmentedToggle<T extends string>({
 }
 
 export function Switch({
+  uiId,
   checked,
   onChange,
   label,
   hint,
 }: {
+  /** Nombre para las mediciones de uso; lo pone el build (vite/uiIds.ts). */
+  uiId?: string;
   checked: boolean;
   onChange: (value: boolean) => void;
   label: string;
@@ -64,6 +71,7 @@ export function Switch({
       <button
         type="button"
         role="switch"
+        data-ui={uiId}
         aria-checked={checked}
         aria-label={label}
         onClick={() => onChange(!checked)}

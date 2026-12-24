@@ -30,6 +30,8 @@ export interface SelectOption {
 }
 
 interface SelectProps {
+  /** Nombre para las mediciones de uso; lo pone el build (vite/uiIds.ts). */
+  uiId?: string;
   value: string;
   onChange: (value: string) => void;
   options: SelectOption[];
@@ -57,6 +59,7 @@ const GAP = 6;
 const MARGIN = 8;
 
 export function Select({
+  uiId,
   value,
   onChange,
   options,
@@ -214,6 +217,7 @@ export function Select({
     <button
       ref={triggerRef}
       type="button"
+      data-ui={uiId}
       disabled={disabled}
       onClick={() => (open ? close() : setOpen(true))}
       onKeyDown={(event) => {
@@ -302,6 +306,8 @@ export function Select({
                     id={`${listId}-${index}`}
                     data-index={index}
                     role="option"
+                    // Qué se eligió no se mide: puede ser una persona o una familia.
+                    data-ui={uiId && `${uiId} › elegir`}
                     aria-selected={isSelected}
                     onPointerMove={() => setActive(index)}
                     onClick={() => choose(option)}
@@ -345,6 +351,7 @@ export function Select({
               <div className="border-t border-ink-100 p-1">
                 <button
                   type="button"
+                  data-ui={uiId && `${uiId} › acción`}
                   onClick={() => {
                     const current = query.trim();
                     close(false);

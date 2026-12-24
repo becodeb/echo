@@ -35,6 +35,7 @@ from .core import (
 )
 from .groups import DEFAULT_GROUPS, InternalGroup, InternalGroupMember
 from .integrations import OrgGoogleDrive, ServerAISettings, UserGoogleDrive
+from .ui_events import UiEvent
 from .voice import UserVoiceSample, VoiceLearning, VoiceSession
 from .insights import ActionItem, Decision, MeetingSummary, MeetingTopic, Question, Risk
 from .meetings import (
@@ -85,5 +86,5 @@ __all__ = [
     "Minutes", "MinutesVersion", "MinutesTemplate", "MinutesCounter",
     "Project", "ProjectMeeting", "Comment", "SharedLink", "MeetingShare", "ExternalAccess", "EXTERNAL_SCOPES",
     "Device", "DevicePairCode", "OrgAISettings", "OrgDictionaryEntry", "OrgProtectedName",
-    "AuditLog", "Notification", "MemoryEntity", "MemoryRelation",
+    "AuditLog", "Notification", "MemoryEntity", "MemoryRelation", "UiEvent",
 ]

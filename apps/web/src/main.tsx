@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter } from "react-router-dom";
 import App from "./App";
+import { UsageTracker } from "./components/UsageTracker";
 import { AuthProvider } from "./state/auth";
 import "@fontsource-variable/nunito";
 import "./index.css";
@@ -32,6 +33,7 @@ createRoot(document.getElementById("root")!).render(
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <BrowserRouter>
+          <UsageTracker />
           <App />
         </BrowserRouter>
       </AuthProvider>

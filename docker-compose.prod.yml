@@ -62,6 +62,8 @@ services:
       RESEND_API_KEY: '${RESEND_API_KEY:-}'
       MAIL_FROM: '${MAIL_FROM:-}'
       SALES_EMAIL: '${SALES_EMAIL:-becodestudio@gmail.com}'
+      # Lectura del reporte de uso sin cuenta (docs/mediciones.md). Vacía = apagada.
+      USAGE_REPORT_TOKEN: '${USAGE_REPORT_TOKEN:-}'
       # Grabaciones de paso (services/recording.py): se suben al Drive de quien
       # grabó y se borran. En un volumen para que un deploy no se lleve un
       # audio que todavía estaba esperando que lo descarguen.

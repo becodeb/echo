@@ -52,7 +52,31 @@ export interface Release {
 const img = (date: string, name: string) => `/changelog/${date}/${name}.webp`;
 const D1 = "2026-12-15";
 
+const D2 = "2026-12-24";
+
 export const RELEASES: Release[] = [
+  {
+    date: D2,
+    title: "Mejoras según cómo se usa Echo, y política de privacidad al día",
+    summary:
+      "Sumamos estadísticas de uso de la aplicación, para dejar a mano lo que más sirve y sacar del medio lo que molesta. Son sobre pantallas y botones: no incluyen nada de lo que se dice o se escribe.",
+    items: [
+      {
+        id: "mediciones-de-uso",
+        area: "producto",
+        title: "Estadísticas de uso para mejorar Echo",
+        summary:
+          "Muestran qué pantallas y botones sirven, cuáles sobran y qué acciones fallan.",
+        details: [
+          "Son sobre la aplicación, no sobre tus reuniones: no incluyen textos, búsquedas, títulos ni nombres.",
+          "En vez de tu nombre o tu email va un código, y se borran a los 180 días.",
+          "Quedan en el servidor de Echo, sin servicios de analítica de terceros.",
+        ],
+        visuals: [{ after: img(D2, "aviso-after"), caption: "El aviso de la política actualizada, que se acepta una sola vez." }],
+        link: { to: "/legal/privacidad", label: "Leer la página de privacidad" },
+      },
+    ],
+  },
   {
     date: "2026-12-16",
     title: "Cuando el servicio de transcripción llega a su tope, Echo no se cuelga esperando",

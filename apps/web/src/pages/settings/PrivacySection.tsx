@@ -42,6 +42,10 @@ export function PrivacySection() {
             <strong className="text-ink-800">Siempre se ve cuándo se graba:</strong> la app y el Echo Device muestran
             «● Grabando». Avisá a quienes participan que la reunión se transcribe.
           </li>
+          <li>
+            <strong className="text-ink-800">Estadísticas de uso para mejorar Echo:</strong> qué pantallas y botones
+            sirven, sin tu nombre ni nada de lo que se dice o se escribe.
+          </li>
         </ul>
         <p className="mt-4 text-sm">
           <Link to="/legal/privacidad" className="font-medium text-ink-900 underline underline-offset-2">
