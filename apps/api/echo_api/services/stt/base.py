@@ -179,15 +179,29 @@ def retry_after_seconds(response) -> float:
 # gratis ("requests per day (RPD): Limit 100"), o la cuenta sin crédito. El
 # 16/12 cada tramo en vivo esperaba 3 × 20 s y se reintentaba 3 veces más: 3
 # minutos por tramo, con la API diciendo que no por 14 minutos.
-_QUOTA_HINTS = ("per day", "(rpd)", "insufficient_quota", "no credits", "quota")
+_QUOTA_HINTS = (
+    "per day", "(rpd)", "insufficient_quota", "no credits", "quota",
+    # OpenAI, según qué tope sea: el saldo, el gasto del mes o el uso asignado.
+    "credit_balance", "spend_limit", "usage_limit",
+)
+# ElevenLabs avisó durante años la falta de crédito con un 401, el mismo código
+# que una clave mala: solo el cuerpo los distingue. Hoy documenta un 402.
+_CREDIT_401_HINTS = ("quota_exceeded", "insufficient_credits")
 # Hasta cuándo no se le pide nada a esa API con esa clave (url, clave) → reloj.
 _blocked_until: dict[tuple[str, str], float] = {}
 BLOCKED_HEADER = "x-echo-quota-blocked"
 
 
 def is_quota_exhausted(response) -> bool:
-    """Este 429 es de cupo (del día o sin crédito): reintentar no sirve."""
-    if response is None or response.status_code != 429:
+    """El rechazo es de cupo (del día) o por falta de crédito: insistir no sirve."""
+    if response is None:
+        return False
+    if response.status_code == 402:
+        return True
+    if response.status_code == 401:
+        text = (response.text or "").lower()
+        return any(hint in text for hint in _CREDIT_401_HINTS)
+    if response.status_code != 429:
         return False
     if response.headers.get(BLOCKED_HEADER):
         return True
@@ -201,16 +215,25 @@ def is_quota_exhausted(response) -> bool:
     return any(hint in text for hint in _QUOTA_HINTS)
 
 
+def is_out_of_credit(exc: BaseException) -> bool:
+    """La falla fue por crédito o cupo, no por el pedido: más tarde puede andar."""
+    import httpx
+
+    return isinstance(exc, httpx.HTTPStatusError) and is_quota_exhausted(exc.response)
+
+
 def _block_key(url: str, kwargs: dict) -> tuple[str, str]:
     headers = kwargs.get("headers") or {}
     auth = headers.get("Authorization") or headers.get("xi-api-key") or headers.get("x-api-key") or ""
     return url, auth
 
 
-async def post_with_rate_limit(client, url: str, **kwargs):
+async def post_with_rate_limit(client, url: str, *, retries: int = RATE_LIMIT_RETRIES, **kwargs):
     """POST que, ante un 429, espera lo que pide la API y reintenta.
 
-    Si el 429 es de cupo (`is_quota_exhausted`) no reintenta, y hasta que la
+    `retries=0`: sin esperas, para lo que alguien está mirando (la búsqueda).
+
+    Si el rechazo es de cupo o crédito (`is_quota_exhausted`) no reintenta, y hasta que la
     API diga (o 10 min) los pedidos con esa clave vuelven al instante con un
     429 propio, sin gastar ni esperar.
     """
@@ -218,6 +241,8 @@ async def post_with_rate_limit(client, url: str, **kwargs):
     import time
 
     import httpx
+
+    from .. import credit_alerts
 
     key = _block_key(url, kwargs)
     until = _blocked_until.get(key)
@@ -231,16 +256,15 @@ async def post_with_rate_limit(client, url: str, **kwargs):
             )
         _blocked_until.pop(key, None)
 
-    for attempt in range(RATE_LIMIT_RETRIES + 1):
+    for attempt in range(retries + 1):
         response = await client.post(url, **kwargs)
-        if response.status_code != 429:
-            return response
         if is_quota_exhausted(response):
             wait = _asked_wait(response)
             _blocked_until[key] = time.monotonic() + min(wait if wait else QUOTA_BLOCK_SECONDS, QUOTA_BLOCK_MAX)
             log.warning("cupo agotado en %s: no se reintenta por %.0f s", url, _blocked_until[key] - time.monotonic())
+            credit_alerts.note(url)
             return response
-        if attempt == RATE_LIMIT_RETRIES:
+        if response.status_code != 429 or attempt == retries:
             return response
         await asyncio.sleep(retry_after_seconds(response))
     return response

@@ -51,8 +51,10 @@ export default function Changelog() {
         {RELEASES.map((release) => {
           const items = release.items.filter((item) => filter === "todo" || item.area === filter);
           if (items.length === 0) return null;
+          // Puede haber varias tandas el mismo día: la fecha sola se repetía.
+          const id = `release-${release.date}-${release.items[0].id}`;
           return (
-            <section key={release.date} aria-labelledby={`release-${release.date}`} className="space-y-6">
+            <section key={id} aria-labelledby={id} className="space-y-6">
               <div className="space-y-2 border-b border-ink-100 pb-5">
                 <p className="text-sm text-ink-500">
                   <time dateTime={release.date}>{formatReleaseDate(release.date)}</time>
@@ -65,7 +67,7 @@ export default function Changelog() {
                     </>
                   )}
                 </p>
-                <h2 id={`release-${release.date}`} className="text-xl font-semibold tracking-tight text-ink-900">
+                <h2 id={id} className="text-xl font-semibold tracking-tight text-ink-900">
                   {release.title}
                 </h2>
                 <p className="max-w-3xl text-[15px] text-ink-600">{release.summary}</p>

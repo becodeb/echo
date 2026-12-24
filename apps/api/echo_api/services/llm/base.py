@@ -22,13 +22,31 @@ import weakref
 import anthropic
 import httpx
 
-from ..stt.base import post_with_rate_limit
+from .. import credit_alerts
+from ..stt.base import is_quota_exhausted, post_with_rate_limit
 
 log = logging.getLogger("echo.llm")
 
 
 class LLMError(Exception):
     pass
+
+
+class LLMCreditError(LLMError):
+    """La cuenta del proveedor no tiene crédito (o cupo): no es culpa del
+    pedido, y lo que no se pudo hacer se hace más tarde (services/catch_up.py)."""
+
+    def __init__(self, provider: str):
+        super().__init__(f"El servicio de IA no tiene crédito en este momento ({provider}). Probá más tarde.")
+
+
+# Anthropic avisa la falta de saldo con un 400 (y no con un código propio).
+_ANTHROPIC_CREDIT_HINTS = ("credit balance", "usage limits", "billing_error")
+
+
+def _is_anthropic_credit(exc: "anthropic.APIStatusError") -> bool:
+    text = str(exc).lower()
+    return exc.status_code == 402 or any(hint in text for hint in _ANTHROPIC_CREDIT_HINTS)
 
 
 # Tokens de cada llamada, para el panel de consumo. Quien quiere contarlos
@@ -266,6 +284,8 @@ class ChatCompletionsProvider(LLMProvider):
             raise LLMError(f"Error de red con {self.name}: {exc}") from exc
         latency_ms = int((time.monotonic() - started) * 1000)
         log.info("llm %s model=%s latency_ms=%d status=%d", self.name, self.model, latency_ms, response.status_code)
+        if is_quota_exhausted(response):
+            raise LLMCreditError(self.name)
         if response.status_code == 401:
             raise LLMError(f"API key inválida para {self.name}")
         if response.status_code == 429:
@@ -416,6 +436,9 @@ class AnthropicProvider(LLMProvider):
         except anthropic.RateLimitError as exc:
             raise LLMError("Rate limit de Anthropic; probá de nuevo en unos segundos") from exc
         except anthropic.APIStatusError as exc:
+            if _is_anthropic_credit(exc):
+                credit_alerts.note("anthropic")
+                raise LLMCreditError("anthropic") from exc
             raise LLMError(f"Anthropic devolvió {exc.status_code}: {str(exc.message)[:300]}") from exc
         except anthropic.APIConnectionError as exc:
             raise LLMError(f"Error de red con Anthropic: {exc}") from exc
@@ -485,11 +508,14 @@ class FallbackLLMProvider(LLMProvider):
 
     async def chat(self, system, messages, temperature=0.2, max_tokens: int | None = 4096) -> str:
         last: Exception | None = None
+        no_credit: LLMCreditError | None = None
         for index, provider in enumerate(self.providers):
             try:
                 return await provider.chat(system, messages, temperature, max_tokens)
             except LLMError as exc:
                 last = exc
+                if isinstance(exc, LLMCreditError):
+                    no_credit = exc
                 log.warning(
                     "llm: %s (%s) fallo: %s; %s",
                     getattr(provider, "model", provider.name),
@@ -497,6 +523,9 @@ class FallbackLLMProvider(LLMProvider):
                     str(exc)[:200],
                     "probando el siguiente" if index + 1 < len(self.providers) else "no quedan más",
                 )
+        if no_credit is not None:
+            # Con crédito en ese eslabón esto salía: que se reintente después.
+            raise no_credit
         raise LLMError(str(last))
 
 

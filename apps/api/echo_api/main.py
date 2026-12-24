@@ -201,6 +201,16 @@ async def _start_people_retry() -> None:
         spawn(retry_loop(), name="people-retry")
 
 
+async def _start_catch_up() -> None:
+    """Hace cada 15 min lo que quedó pendiente por falta de crédito en la IA y
+    le avisa a Becode (services/catch_up.py, services/credit_alerts.py)."""
+    from .services.background import spawn
+    from .services.catch_up import catch_up_loop
+
+    if settings.echo_env != "test":
+        spawn(catch_up_loop(), name="catch-up")
+
+
 async def _start_final_prepass() -> None:
     """Transcribe de a 5 minutos las reuniones que se están grabando, para que
     al finalizar falte poco (services/final_chunks/)."""
@@ -310,6 +320,7 @@ _STARTUP = (
     _start_drafts_cleanup,
     _start_ui_events_cleanup,
     _start_people_retry,
+    _start_catch_up,
     _start_final_prepass,
     _warm_up_voiceprint,
     _start_voice_reminder,

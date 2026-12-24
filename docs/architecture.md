@@ -125,6 +125,12 @@ NOTIFY de Postgres) y el rate limit a un store compartido. Hasta entonces:
   las huellas de quienes grabaron la suya (`services/voiceprint.py`,
   `services/voice_learning.py`). Detalle de qué se guarda en
   [security.md](security.md).
+- **Sin crédito en un proveedor**: nada se pierde y lo que falta se hace
+  después, solo. ElevenLabs y Groq: se reintenta mientras exista el audio
+  (48 h, el tope de la política de privacidad). Claude: el acta, el resumen y
+  las tareas quedan en `meta.analysis_pending`. OpenAI: se completa el índice y
+  mientras tanto se busca por palabras (`services/catch_up.py`). Becode recibe
+  un aviso por día y por proveedor (`services/credit_alerts.py`).
 - **Trabajos largos y reinicios**: el pipeline post-reunión y el acta corren
   en memoria y laten cada minuto; un barrido cada 5 minutos relanza o cierra
   los que quedaron sin latido (`services/jobs.py`).

@@ -15,6 +15,7 @@ from ...models import (
     FamilyMember,
     Meeting,
     MeetingParticipant,
+    Notification,
     TranscriptSegment,
     User,
 )
@@ -253,6 +254,21 @@ async def _update_meta(meeting_id: uuid.UUID, **changes) -> None:
             else:
                 meta[key] = value
         meeting.meta = meta
+        await db.commit()
+
+
+async def notify_creator(meeting_id: uuid.UUID, title: str, body: str) -> None:
+    """Aviso en la campanita de quien grabó (las de un Echo Device no tienen persona)."""
+    async with SessionLocal() as db:
+        meeting = await db.get(Meeting, meeting_id)
+        if meeting is None or meeting.created_by is None:
+            return
+        db.add(
+            Notification(
+                user_id=meeting.created_by, organization_id=meeting.organization_id, kind="transcript_status",
+                title=title[:300], body=body, link=f"/meetings/{meeting_id}",
+            )
+        )
         await db.commit()
 
 

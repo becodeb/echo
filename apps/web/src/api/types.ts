@@ -106,6 +106,8 @@ export interface MeetingOut {
     people_status?: "pending" | "done" | "failed" | "skipped";
     /** pending: Groq no respondió en la pasada final y se reintenta solo. */
     text_status?: "pending" | "done" | "failed" | "skipped";
+    /** El servicio de IA no tenía crédito: lo que falta se hace solo (services/catch_up.py). */
+    analysis_pending?: { parts: ("insights" | "minutes" | "summary")[] };
     timeline?: { at_ms: number; label: string }[];
     next_steps?: string[];
     /** Terminó sin familia: la que Echo sugiere por el título (services/family_suggest.py). */

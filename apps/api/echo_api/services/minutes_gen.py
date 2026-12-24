@@ -39,7 +39,7 @@ from ..models import (
 )
 from . import acta_entrevista
 from .insights_prompts import language_name
-from .llm import LLMError, LLMProvider
+from .llm import LLMCreditError, LLMError, LLMProvider
 from .llm.base import reasoning, streaming
 from .transcript_util import format_ms, load_transcript_lines, transcript_to_text
 
@@ -246,6 +246,8 @@ def friendly_generation_error(exc: Exception) -> str:
     Los LLMError traen el cuerpo crudo del proveedor (códigos HTTP, JSON de
     error, a veces la URL). Eso va al log y no a la pantalla.
     """
+    if isinstance(exc, LLMCreditError):
+        return "La cuenta del proveedor de IA se quedó sin crédito disponible."
     text = str(exc).lower()
     if "api key" in text or "401" in text or "403" in text:
         return "La API key de IA no es válida o no tiene permisos. Revisala en Ajustes → IA."
@@ -291,8 +293,8 @@ def instructions_block(instructions: str | None) -> str:
     )
 
 
-async def generate_minutes(meeting_id: uuid.UUID, provider: LLMProvider, instructions: str | None = None) -> None:
-    """Genera el acta y deja registrado cómo terminó.
+async def generate_minutes(meeting_id: uuid.UUID, provider: LLMProvider, instructions: str | None = None) -> Exception | None:
+    """Genera el acta y deja registrado cómo terminó. Devuelve la falla, si la hubo.
 
     Corre como BackgroundTask, o sea que nadie está esperando el resultado: si
     revienta y no lo anotamos, la falla no existe para nadie.
@@ -305,7 +307,7 @@ async def generate_minutes(meeting_id: uuid.UUID, provider: LLMProvider, instruc
     except Exception as exc:  # noqa: BLE001 - cualquier falla tiene que quedar registrada
         log.exception("falló la generación del acta de %s", meeting_id)
         await _set_generation_state(meeting_id, "failed", friendly_generation_error(exc))
-        return
+        return exc
     finally:
         _drafts.pop(meeting_id, None)
     # Al Drive de la sede apenas está, sin esperar a que la aprueben.
@@ -315,6 +317,7 @@ async def generate_minutes(meeting_id: uuid.UUID, provider: LLMProvider, instruc
         await upload_minutes(meeting_id)
     except Exception:  # noqa: BLE001 - Drive nunca tira abajo el acta
         log.exception("drive: no se pudo subir el acta de %s", meeting_id)
+    return None
 
 
 async def _generate_minutes(meeting_id: uuid.UUID, provider: LLMProvider, instructions: str | None = None) -> None:

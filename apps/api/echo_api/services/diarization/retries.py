@@ -12,6 +12,7 @@ from ...models import (
 )
 from .. import voice_learning
 from ..ai_settings import resolve_stt
+from ..stt.base import is_out_of_credit
 from ..stt.channels import (
     stt_language,
 )
@@ -24,10 +25,11 @@ from .common import (
     _text_rows,
     _update_meta,
     _vocabulary,
+    notify_creator,
     people_path,
     text_retry_path,
 )
-from .final_pass import _notify_creator, _record_text_usage
+from .final_pass import _record_text_usage
 from .people import _after_audio, _after_retry, retry_pending_people
 from .transcript import _replace_transcript
 
@@ -56,13 +58,22 @@ async def retry_pending_text() -> int:
             .all()
         )
         jobs = [
-            (m.id, m.organization_id, m.created_by, m.language, dict((m.meta or {}).get("text_retry") or {}))
+            (
+                m.id, m.organization_id, m.created_by, m.language, dict((m.meta or {}).get("text_retry") or {}),
+                (m.meta or {}).get("people_status") == "done",
+            )
             for m in pending
         ]
-    for meeting_id, organization_id, created_by, language, retry in jobs:
+    for meeting_id, organization_id, created_by, language, retry, has_people in jobs:
         audio = text_retry_path(meeting_id)
+        if has_people:
+            # Llegó antes la separación de ElevenLabs, que ya trae el texto.
+            audio.unlink(missing_ok=True)
+            await _update_meta(meeting_id, text_status="skipped", text_retry=None)
+            continue
         if not audio.exists() or not retry:
-            await _update_meta(meeting_id, text_status="failed", text_retry=None)
+            # Pasaron las 48 h que se guarda el audio (services/recording.py).
+            await _give_up_text(meeting_id)
             continue
         async with SessionLocal() as db:
             meeting = await db.get(Meeting, meeting_id)
@@ -77,16 +88,16 @@ async def retry_pending_text() -> int:
             await _decode_mp3(audio, pcm)
             rows = await _text_rows(pcm, engine, language, vocabulary)
         except Exception as exc:  # noqa: BLE001 - se vuelve a intentar en la próxima vuelta
+            if is_out_of_credit(exc):
+                # El tope del día o la falta de crédito no son un intento
+                # fallido: sigue mientras exista el audio.
+                log.warning("texto de %s: sin cupo en Groq, sigue pendiente", meeting_id)
+                continue
             attempts = int(retry.get("attempts") or 1) + 1
             log.warning("reintento de texto %s/%s falló en %s: %s", attempts, MAX_PEOPLE_ATTEMPTS, meeting_id, exc)
             if attempts >= MAX_PEOPLE_ATTEMPTS:
                 audio.unlink(missing_ok=True)
-                await _update_meta(meeting_id, text_status="failed", text_retry=None)
-                await _notify_creator(
-                    meeting_id,
-                    "No se pudo completar la transcripción",
-                    "Quedó el texto que se tomó en vivo. El audio guardado para reintentar ya se borró.",
-                )
+                await _give_up_text(meeting_id)
             else:
                 await _update_meta(meeting_id, text_retry={**retry, "attempts": attempts})
             continue
@@ -102,11 +113,20 @@ async def retry_pending_text() -> int:
             continue
         await _update_meta(meeting_id, text_status="done", text_retry=None)
         await _after_retry(meeting_id, organization_id, created_by)
-        await _notify_creator(
+        await notify_creator(
             meeting_id, "La transcripción completa ya está", "Se reemplazó el texto en vivo por la versión completa."
         )
         done += 1
     return done
+
+
+async def _give_up_text(meeting_id) -> None:
+    await _update_meta(meeting_id, text_status="failed", text_retry=None)
+    await notify_creator(
+        meeting_id,
+        "No se pudo completar la transcripción",
+        "Quedó el texto que se tomó en vivo. El audio guardado para reintentar ya se borró.",
+    )
 
 
 # Una reserva que sigue así después de esto quedó colgada (se reinició el

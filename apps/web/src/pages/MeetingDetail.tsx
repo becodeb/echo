@@ -38,6 +38,14 @@ const TABS = [
 
 type TabId = (typeof TABS)[number]["id"];
 
+const PENDING_LABEL = { minutes: "el acta", summary: "el resumen", insights: "las tareas" } as const;
+
+/** "el acta, el resumen y las tareas", en ese orden. */
+function pendingParts(parts: (keyof typeof PENDING_LABEL)[]): string {
+  const labels = (["minutes", "summary", "insights"] as const).filter((part) => parts.includes(part)).map((part) => PENDING_LABEL[part]);
+  return labels.length > 1 ? `${labels.slice(0, -1).join(", ")} y ${labels[labels.length - 1]}` : (labels[0] ?? "");
+}
+
 export default function MeetingDetail() {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
@@ -148,6 +156,13 @@ export default function MeetingDetail() {
             <Spinner className="h-3.5 w-3.5 shrink-0 text-ink-400" />
             La transcripción completa se demora: por ahora ves el texto tomado en vivo. Echo lo reintenta solo y te
             avisa cuando esté.
+          </p>
+        )}
+        {meeting.status === "completed" && meeting.meta?.analysis_pending && (
+          <p className="animate-fade-up mt-3 flex items-center gap-2 rounded-3xl bg-ink-50 px-3.5 py-2.5 text-sm text-ink-600">
+            <Spinner className="h-3.5 w-3.5 shrink-0 text-ink-400" />
+            El análisis con IA se demora: falta {pendingParts(meeting.meta.analysis_pending.parts)}. La transcripción
+            está guardada; Echo hace lo que falta solo y te avisa cuando esté.
           </p>
         )}
         {meeting.meta?.minors && (

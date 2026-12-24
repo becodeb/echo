@@ -57,6 +57,33 @@ const D2 = "2026-12-24";
 export const RELEASES: Release[] = [
   {
     date: D2,
+    title: "Si un servicio de IA se queda sin crédito, Echo espera y termina el trabajo después",
+    summary:
+      "Echo usa varios servicios de IA. Si uno se queda sin saldo, la reunión igual queda guardada y transcripta, y lo que falte se hace solo cuando el servicio vuelve.",
+    items: [
+      {
+        id: "analisis-pendiente",
+        area: "confiabilidad",
+        title: "El acta, el resumen y las tareas se hacen solos cuando vuelve la IA",
+        summary:
+          "Antes la reunión quedaba sin análisis y había que pedir el acta a mano. Ahora avisa que se demora, lo hace sola y te manda un aviso cuando está.",
+        details: [
+          "Si mientras tanto generaste el acta a mano, no se pisa.",
+          "Separar quién habló se reintenta durante las 48 horas que se guarda el audio. Antes se rendía a la hora y media.",
+          "La búsqueda por significado se completa sola; mientras tanto se busca por palabras.",
+        ],
+        visuals: [
+          {
+            before: img(D2, "analisis-before"),
+            after: img(D2, "analisis-after"),
+            caption: "Una reunión que terminó con el servicio de IA sin crédito.",
+          },
+        ],
+      },
+    ],
+  },
+  {
+    date: D2,
     title: "Mejoras según cómo se usa Echo, y política de privacidad al día",
     summary:
       "Sumamos estadísticas de uso de la aplicación, para dejar a mano lo que más sirve y sacar del medio lo que molesta. Son sobre pantallas y botones: no incluyen nada de lo que se dice o se escribe.",

@@ -139,6 +139,9 @@ async def finalize_recording(meeting_id: uuid.UUID) -> None:
             source.unlink(missing_ok=True)
             return
 
+    if not source.exists() and (meeting.recording or {}).get("status") not in (None, "recording"):
+        # Ya se había cerrado: es el análisis que se hace después (services/catch_up.py).
+        return
     if not source.exists() or source.stat().st_size == 0:
         source.unlink(missing_ok=True)
         await update_state(meeting_id, status="empty")
