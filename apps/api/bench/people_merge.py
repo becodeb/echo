@@ -53,8 +53,9 @@ def assign_people(words: list[SttWord], spans: list[Span]) -> list[SttWord]:
 
         def score(span: Span) -> tuple[int, int]:
             overlap = min(end, span.end_ms) - max(word.start_ms, span.start_ms)
-            # Hablan dos a la vez: gana el turno más corto (el que interrumpe).
-            return (overlap, span.start_ms - span.end_ms)
+            # Hablan dos a la vez: gana el turno más largo. Probado con 7 charlas
+            # argentinas: el transcript casi siempre trae al que venía hablando.
+            return (overlap, span.end_ms - span.start_ms)
 
         out.append(replace(word, speaker=max(spans, key=score).speaker))
     return out

@@ -29,6 +29,6 @@ def test_cada_palabra_va_a_quien_hablaba_y_ninguna_queda_sin_persona():
     assert [word.speaker for word in assign_people(words, spans)] == ["ana", "beto", "beto", "beto"]
 
 
-def test_si_hablan_dos_a_la_vez_gana_quien_interrumpe():
+def test_si_hablan_dos_a_la_vez_gana_el_turno_mas_largo():
     spans = [Span("ana", 0, 10_000), Span("beto", 4000, 5000)]
-    assert assign_people([SttWord("sí", 4200, 4500)], spans)[0].speaker == "beto"
+    assert assign_people([SttWord("sí", 4200, 4500)], spans)[0].speaker == "ana"
