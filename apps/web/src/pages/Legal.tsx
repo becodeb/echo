@@ -27,7 +27,7 @@ import { useTitle } from "../lib/useTitle";
  * Antes de publicarlo como definitivo conviene que lo revise un abogado.
  */
 
-const UPDATED = "19 de noviembre de 2026";
+const UPDATED = "24 de diciembre de 2026";
 
 export default function Legal() {
   const { doc } = useParams();
@@ -142,6 +142,7 @@ function Privacy() {
           <li><strong>El audio</strong> de la reunión, solo mientras se procesa (ver más abajo cuánto dura).</li>
           <li><strong>Tu muestra de voz</strong>, si decidís grabarla en Mi voz.</li>
           <li><strong>El consumo:</strong> cuántos minutos de audio y cuánta IA usa cada persona, para los planes y los créditos.</li>
+          <li><strong>Cómo se usa Echo:</strong> qué pantallas y botones se usan, para mejorarlo (ver más abajo).</li>
         </ul>
       </Section>
 
@@ -243,6 +244,31 @@ function Privacy() {
           <li><strong>La grabación completa</strong>, solo si se eligió grabar la reunión: va al Google Drive de quien grabó; si no tiene Drive conectado, queda para descargar 48 horas y se borra.</li>
           <li><strong>La muestra de voz y su huella</strong> (con lo aprendido de tus reuniones), hasta que las borres.</li>
           <li><strong>La voz, en números, de quien todavía no tiene nombre en una reunión</strong> y podría ser alguien que grabó su voz: hasta 7 días.</li>
+        </ul>
+      </Section>
+
+      <Section title="Mediciones de uso">
+        <p>
+          Para saber qué conviene mejorar, Echo cuenta cómo se usa la aplicación cuando entrás con tu cuenta:
+        </p>
+        <ul>
+          <li>
+            <strong>Qué se mide:</strong> qué pantallas se abren y desde dónde, cuánto tiempo están a la vista, qué
+            botones se ven y cuáles se tocan, si una acción falló, si es un celular o una computadora, tu rol y tu
+            organización.
+          </li>
+          <li>
+            <strong>Qué no se mide:</strong> nada de lo que se dice o se escribe en Echo. No se guardan textos,
+            búsquedas, nombres, ni qué reunión, familia o persona estabas viendo.
+          </li>
+          <li>
+            <strong>Sin tu nombre ni tu email:</strong> las mediciones llevan un código en su lugar, que sirve para no
+            contar dos veces a la misma persona. Becode las mira como totales, con ayuda de Claude (Anthropic).
+          </li>
+          <li>
+            Se guardan en el servidor de Echo, sin servicios de publicidad ni de analítica de terceros, y se borran a
+            los 180 días.
+          </li>
         </ul>
       </Section>
 

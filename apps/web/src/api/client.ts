@@ -1,3 +1,5 @@
+import { trackAction } from "../lib/usage";
+
 /**
  * Cliente HTTP de Echo: access token en memoria, refresh automático con
  * cookie httpOnly, header de organización activa en cada request.
@@ -81,7 +83,16 @@ export async function api<T = unknown>(
   if (activeOrgId && !skipOrg) headers["X-Organization-Id"] = activeOrgId;
   headers["x-echo-client"] = "web";
 
-  const response = await fetch(path, { ...init, headers, credentials: "include" });
+  const method = init.method ?? "GET";
+  const startedAt = performance.now();
+  let response: Response;
+  try {
+    response = await fetch(path, { ...init, headers, credentials: "include" });
+  } catch (error) {
+    // Un pedido cancelado a propósito no es una falla.
+    if (!init.signal?.aborted) trackAction(method, path, false, performance.now() - startedAt);
+    throw error;
+  }
 
   if (response.status === 401 && retry) {
     const refreshed = await tryRefresh();
@@ -89,6 +100,7 @@ export async function api<T = unknown>(
     window.dispatchEvent(new Event("echo:logout"));
     throw new ApiError(401, "Sesión expirada");
   }
+  trackAction(method, path, response.ok, performance.now() - startedAt);
 
   if (!response.ok) {
     let message = `Error ${response.status}`;
@@ -114,10 +126,12 @@ export async function apiDownload(path: string, fallbackName: string, retry = tr
   const headers: Record<string, string> = { "x-echo-client": "web" };
   if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
   if (activeOrgId) headers["X-Organization-Id"] = activeOrgId;
+  const startedAt = performance.now();
   const response = await fetch(path, { headers, credentials: "include" });
   if (response.status === 401 && retry && (await tryRefresh())) {
     return apiDownload(path, fallbackName, false);
   }
+  trackAction("GET", path, response.ok, performance.now() - startedAt, true);
   if (!response.ok) {
     let message = `Error ${response.status}`;
     try {

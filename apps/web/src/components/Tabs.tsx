@@ -6,12 +6,15 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
  * (`${idPrefix}-panel-${id}`), que quien la usa marca con role="tabpanel".
  */
 export function Tabs<T extends string>({
+  uiId,
   items,
   value,
   onChange,
   label,
   idPrefix,
 }: {
+  /** Nombre para las mediciones de uso; lo pone el build (vite/uiIds.ts). */
+  uiId?: string;
   items: readonly { readonly id: T; readonly label: string }[];
   value: T;
   onChange: (id: T) => void;
@@ -89,6 +92,7 @@ export function Tabs<T extends string>({
               type="button"
               role="tab"
               data-tab={item.id}
+              data-ui={uiId && `${uiId} › ${item.id}`}
               id={`${idPrefix}-tab-${item.id}`}
               aria-selected={selected}
               aria-controls={`${idPrefix}-panel-${item.id}`}

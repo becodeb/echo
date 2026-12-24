@@ -119,6 +119,7 @@ from .routers import (  # noqa: E402
     sharing,
     tasks,
     transcript,
+    ui_usage,
 )
 
 ROUTERS = (
@@ -162,6 +163,7 @@ ROUTERS = (
     admin_moves,
     feedback,
     quality,
+    ui_usage,
 )
 for _module in ROUTERS:
     app.include_router(_module.router)
@@ -282,6 +284,15 @@ async def _start_jobs_sweep() -> None:
         spawn(sweep_loop(), name="jobs-sweep")
 
 
+async def _start_ui_events_cleanup() -> None:
+    """Borra una vez por día las mediciones de uso viejas (services/ui_usage.py)."""
+    from .services.background import spawn
+    from .services.ui_usage import cleanup_loop
+
+    if settings.echo_env != "test":
+        spawn(cleanup_loop(), name="ui-events-cleanup")
+
+
 async def _start_singleton_check() -> None:
     """Avisa si hay más de un proceso de Echo vivo (services/singleton.py)."""
     from .services.background import spawn
@@ -297,6 +308,7 @@ _STARTUP = (
     _start_jobs_sweep,
     _start_recordings_cleanup,
     _start_drafts_cleanup,
+    _start_ui_events_cleanup,
     _start_people_retry,
     _start_final_prepass,
     _warm_up_voiceprint,

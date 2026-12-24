@@ -14,6 +14,7 @@ import { FeedbackPrompt, OPEN_FEEDBACK_EVENT } from "./FeedbackPrompt";
 import { Icon, type IconName } from "./icons";
 import { NotificationsPanel } from "./NotificationsPanel";
 import { VoiceNudge, VoicePrompt } from "./VoicePrompt";
+import { trackClick } from "../lib/usage";
 import { useTitle } from "../lib/useTitle";
 import { closeSettings, usePageLocation } from "../pages/settings/pageLocation";
 // El panel de preguntas trae react-markdown: se baja recién al abrirlo, no al entrar.
@@ -114,11 +115,13 @@ export function Layout({ children }: { children: ReactNode }) {
     const onKey = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
+        trackClick("Atajo · Ctrl K");
         setPaletteOpen((open) => !open);
       }
       // Ctrl/Cmd + , abre (o cierra) Ajustes, como en la mayoría de las apps.
       if ((event.ctrlKey || event.metaKey) && event.key === ",") {
         event.preventDefault();
+        trackClick("Atajo · Ctrl ,");
         setPaletteOpen(false);
         if (settingsOpenRef.current) closeSettings(navigate);
         else navigate("/settings");
@@ -139,6 +142,7 @@ export function Layout({ children }: { children: ReactNode }) {
     <NavLink
       key={item.to}
       to={item.to}
+      data-ui={`Menú · ${item.label}`}
       end={item.to === "/"}
       onClick={() => setMobileNav(false)}
       title={collapsed ? item.label : undefined}
@@ -292,6 +296,7 @@ export function Layout({ children }: { children: ReactNode }) {
 }
 
 function RoundButton({
+  uiId,
   label,
   onClick,
   badge = 0,
@@ -299,6 +304,8 @@ function RoundButton({
   toggle,
   children,
 }: {
+  /** Nombre para las mediciones de uso; lo pone el build (vite/uiIds.ts). */
+  uiId?: string;
   label: string;
   onClick: () => void;
   badge?: number;
@@ -310,6 +317,7 @@ function RoundButton({
   return (
     <button
       type="button"
+      data-ui={uiId}
       onClick={onClick}
       data-notifications-toggle={toggle === "notifications" ? "" : undefined}
       aria-expanded={toggle ? active : undefined}

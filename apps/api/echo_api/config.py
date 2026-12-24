@@ -124,6 +124,10 @@ class Settings(BaseSettings):
     recordings_dir: str = "/tmp/echo-recordings"
     recording_ttl_hours: int = 48
 
+    # Clave de solo lectura del reporte de uso (GET /api/usage-report), para que
+    # Claude lo consulte sin una cuenta. Vacía = solo lo ve el superadmin.
+    usage_report_token: str = ""
+
     # Límites
     max_upload_mb: int = 500
     rate_limit_auth_per_minute: int = 10

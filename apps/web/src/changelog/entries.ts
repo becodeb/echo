@@ -52,7 +52,31 @@ export interface Release {
 const img = (date: string, name: string) => `/changelog/${date}/${name}.webp`;
 const D1 = "2026-12-15";
 
+const D2 = "2026-12-24";
+
 export const RELEASES: Release[] = [
+  {
+    date: D2,
+    title: "Echo empieza a medir qué se usa y qué no",
+    summary:
+      "Echo cuenta qué pantallas y botones se usan, para dejar a mano lo que sirve y sacar del medio lo que molesta. No guarda nada de lo que se dice o se escribe, y a cada persona se le avisa antes de empezar.",
+    items: [
+      {
+        id: "mediciones-de-uso",
+        area: "producto",
+        title: "Mejoras decididas por cómo se usa Echo",
+        summary:
+          "Se mide qué se abre, desde dónde se llega, qué botones se tocan, cuáles se ven y nadie usa, y qué acciones fallan.",
+        details: [
+          "Los botones se identifican por el texto escrito en el código, así que un nombre o un título nunca viaja en una medición.",
+          "En vez de tu nombre o tu email va un código. Las mediciones se borran a los 180 días.",
+          "Quedan en el servidor de Echo, sin servicios de analítica de terceros.",
+        ],
+        visuals: [{ after: img(D2, "aviso-after"), caption: "El aviso que ve cada persona antes de que se mida nada." }],
+        link: { to: "/legal/privacidad", label: "Leer la página de privacidad" },
+      },
+    ],
+  },
   {
     date: "2026-12-16",
     title: "Cuando el servicio de transcripción llega a su tope, Echo no se cuelga esperando",

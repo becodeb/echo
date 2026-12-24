@@ -37,11 +37,14 @@ export function SettingRow({
 }
 
 export function PillSwitch({
+  uiId,
   checked,
   onChange,
   label,
   disabled = false,
 }: {
+  /** Nombre para las mediciones de uso; lo pone el build (vite/uiIds.ts). */
+  uiId?: string;
   checked: boolean;
   onChange: (value: boolean) => void;
   label: string;
@@ -51,6 +54,7 @@ export function PillSwitch({
     <button
       type="button"
       role="switch"
+      data-ui={uiId}
       aria-checked={checked}
       aria-label={label}
       disabled={disabled}
@@ -70,11 +74,14 @@ export function PillSwitch({
 
 /** Dos o más opciones como tarjetas seleccionables (una sola a la vez). */
 export function ChoiceCards<T extends string>({
+  uiId,
   value,
   onChange,
   options,
   ariaLabel,
 }: {
+  /** Nombre para las mediciones de uso; lo pone el build (vite/uiIds.ts). */
+  uiId?: string;
   value: T;
   onChange: (value: T) => void;
   ariaLabel: string;
@@ -89,6 +96,7 @@ export function ChoiceCards<T extends string>({
             key={option.value}
             type="button"
             role="radio"
+            data-ui={uiId && `${uiId} › ${option.value}`}
             aria-checked={selected}
             disabled={option.disabled}
             onClick={() => onChange(option.value)}

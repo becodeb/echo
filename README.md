@@ -90,7 +90,7 @@ echo/
 │   ├── web/        React + Vite + TS + Tailwind 4 + TanStack Query (PWA)
 │   └── bridge/     Echo Bridge en Rust (STT local en 127.0.0.1)
 ├── firmware/esp32/ Echo Device (PlatformIO, ESP32-S3)
-├── docs/           arquitectura, bridge, murmur, esp32, seguridad
+├── docs/           arquitectura, bridge, murmur, esp32, seguridad, mediciones
 └── docker-compose.yml
 ```
 

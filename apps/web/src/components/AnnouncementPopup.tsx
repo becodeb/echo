@@ -10,6 +10,7 @@ interface NotificationItem {
   kind: string;
   title: string;
   body: string | null;
+  link: string | null;
 }
 
 /**
@@ -50,8 +51,18 @@ export function AnnouncementPopup() {
         </span>
         <h3 className="text-lg font-semibold text-ink-900">{announcement.title}</h3>
         {announcement.body && <p className="text-sm leading-relaxed text-ink-600">{announcement.body}</p>}
+        {announcement.link && (
+          <a
+            href={announcement.link}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-block text-sm font-medium text-ink-900 underline underline-offset-2"
+          >
+            Leer más
+          </a>
+        )}
         <Button onClick={close} className="w-full">
-          ¡Buenísimo!
+          Entendido
         </Button>
       </div>
     </Modal>
