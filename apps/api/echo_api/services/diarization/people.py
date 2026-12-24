@@ -19,6 +19,7 @@ from ..stt.base import (
     SCRIBE_MODEL,
     SttResult,
     get_stt_provider,
+    is_out_of_credit,
 )
 from ..stt.channels import (
     stt_language,
@@ -33,6 +34,7 @@ from .common import (
     _scribe,
     _update_meta,
     _vocabulary,
+    notify_creator,
     people_path,
     rows_from_scribe,
 )
@@ -231,6 +233,8 @@ async def retry_pending_people() -> int:
                         Meeting.status == "completed",
                         Meeting.meta["people_status"].astext == "pending",
                     )
+                    # Las más viejas primero: son las que antes pierden el audio.
+                    .order_by(Meeting.created_at)
                 )
             )
             .scalars()
@@ -240,8 +244,8 @@ async def retry_pending_people() -> int:
     for meeting_id, organization_id, created_by, language, retry in jobs:
         audio = people_path(meeting_id)
         if not audio.exists() or not retry:
-            await _release_hold(retry.get("hold_id"))
-            await _update_meta(meeting_id, people_status="failed", people_retry=None)
+            # Pasaron las 48 h que se guarda el audio (services/recording.py).
+            await _give_up(meeting_id, retry)
             continue
         async with SessionLocal() as db:
             edited = (
@@ -262,12 +266,15 @@ async def retry_pending_people() -> int:
         try:
             result = await _scribe(audio, language, vocabulary, retry.get("model") or SCRIBE_MODEL)
         except Exception as exc:  # noqa: BLE001 - se vuelve a intentar en la próxima vuelta
+            if is_out_of_credit(exc):
+                # Sin crédito no es un intento fallido: sigue mientras exista el audio.
+                log.warning("personas de %s: sin crédito en ElevenLabs, sigue pendiente", meeting_id)
+                continue
             attempts = int(retry.get("attempts") or 1) + 1
             log.warning("reintento de personas %s/%s falló en %s: %s", attempts, MAX_PEOPLE_ATTEMPTS, meeting_id, exc)
             if attempts >= MAX_PEOPLE_ATTEMPTS:
                 audio.unlink(missing_ok=True)
-                await _release_hold(retry.get("hold_id"))
-                await _update_meta(meeting_id, people_status="failed", people_retry=None)
+                await _give_up(meeting_id, retry)
             else:
                 await _update_meta(meeting_id, people_retry={**retry, "attempts": attempts})
             continue
@@ -297,14 +304,40 @@ async def retry_pending_people() -> int:
             await _update_meta(meeting_id, people_status="skipped", people_retry=None)
             continue
         await _charge(meeting_id, organization_id, created_by, retry, result)
-        await _after_retry(meeting_id, organization_id, created_by)
+        if not await _after_retry(meeting_id, organization_id, created_by):
+            await notify_creator(
+                meeting_id,
+                "Ya está separado quién habló",
+                "La transcripción ahora dice quién dijo cada cosa. Si ya tenías el acta y querés que lo tenga "
+                "en cuenta, tocá «Regenerar».",
+            )
         done += 1
     return done
 
 
-async def _after_retry(meeting_id: uuid.UUID, organization_id: uuid.UUID, created_by: uuid.UUID) -> None:
+async def _give_up(meeting_id: uuid.UUID, retry: dict) -> None:
+    """No se pudo separar quién habló: vuelve lo reservado y se le avisa a quien grabó."""
+    await _release_hold(retry.get("hold_id"))
+    await _update_meta(meeting_id, people_status="failed", people_retry=None)
+    await notify_creator(
+        meeting_id,
+        "No se pudo separar quién habló",
+        "El servicio que separa las voces no respondió a tiempo. La reunión queda con su texto, sin nombres "
+        "por persona, y no gastó créditos. El audio guardado para reintentar ya se borró.",
+    )
+
+
+async def _after_retry(meeting_id: uuid.UUID, organization_id: uuid.UUID, created_by: uuid.UUID) -> bool:
     """Lo que la pasada de la reunión hizo sobre el transcript viejo, de nuevo
-    sobre el nuevo: nombres deducidos por la IA e índice del chat."""
+    sobre el nuevo: nombres deducidos por la IA e índice del chat.
+
+    True = el análisis no se había hecho todavía: se hace con este texto, y el
+    aviso de que la reunión está lista lo manda él.
+    """
+    from ..catch_up import analyze_if_waiting
+
+    if await analyze_if_waiting(meeting_id):
+        return True
     from ..ai_settings import resolve_embeddings, resolve_llm
     from ..llm import get_llm_provider
     from ..privacy import protect
@@ -327,3 +360,4 @@ async def _after_retry(meeting_id: uuid.UUID, organization_id: uuid.UUID, create
             await embed_meeting_segments(meeting_id, embeddings_config)
         except Exception as exc:  # noqa: BLE001 - el chat queda con el índice viejo
             log.warning("índice tras el reintento falló en %s: %s", meeting_id, exc)
+    return False

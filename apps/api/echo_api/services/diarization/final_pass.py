@@ -9,7 +9,6 @@ from sqlalchemy import text as sql_text
 from ...db import SessionLocal
 from ...models import (
     Meeting,
-    Notification,
 )
 from .. import final_chunks, plans
 from ..ai_settings import resolve_stt
@@ -29,6 +28,7 @@ from .common import (
     _text_engine,
     _update_meta,
     _vocabulary,
+    notify_creator,
     text_retry_path,
 )
 from .people import _after_audio, _lock_key, _people_pass, _release_hold
@@ -170,31 +170,12 @@ async def _record_text_usage(engine, total_ms: int, organization_id, created_by,
         await db.commit()
 
 
-async def _notify_creator(meeting_id: uuid.UUID, title: str, body: str) -> None:
-    """Aviso en la campanita de quien grabó (las de un Echo Device no tienen persona)."""
-    async with SessionLocal() as db:
-        meeting = await db.get(Meeting, meeting_id)
-        if meeting is None or meeting.created_by is None:
-            return
-        db.add(
-            Notification(
-                user_id=meeting.created_by, organization_id=meeting.organization_id, kind="transcript_status",
-                title=title[:300], body=body, link=f"/meetings/{meeting_id}",
-            )
-        )
-        await db.commit()
-
-
 async def _keep_for_text_retry(meeting_id: uuid.UUID, path: Path, total_ms: int, reason: str | None) -> None:
     """Groq no respondió: se guarda el audio comprimido para reintentar.
 
-    Si ElevenLabs también quedó pendiente, su reintento ya trae el texto: no
-    hace falta otra copia.
+    Aunque ElevenLabs también haya quedado pendiente: el que vuelva primero
+    trae el texto, y si después llegan las personas, reemplazan a este.
     """
-    async with SessionLocal() as db:
-        meeting = await db.get(Meeting, meeting_id)
-        if meeting is None or (meeting.meta or {}).get("people_status") == "pending":
-            return
     target = text_retry_path(meeting_id)
     try:
         await _encode_mp3([path], target)
@@ -205,7 +186,7 @@ async def _keep_for_text_retry(meeting_id: uuid.UUID, path: Path, total_ms: int,
     await _update_meta(
         meeting_id, text_status="pending", text_retry={"total_ms": total_ms, "attempts": 1, "reason": reason}
     )
-    await _notify_creator(
+    await notify_creator(
         meeting_id,
         "La transcripción completa se demora",
         "El servicio de transcripción no respondió. Por ahora queda el texto en vivo; Echo lo vuelve a "

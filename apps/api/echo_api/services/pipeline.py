@@ -43,6 +43,7 @@ from ..models import (
     MeetingParticipant,
     MeetingSummary,
     MeetingTopic,
+    Minutes,
     Notification,
     Question,
     Risk,
@@ -63,7 +64,7 @@ from .insights_prompts import (
     language_name,
 )
 from .live_bus import live_bus
-from .llm import LLMError, get_llm_provider
+from .llm import LLMCreditError, LLMError, get_llm_provider
 from .llm.base import reasoning
 from .privacy import protect
 from . import family_suggest
@@ -90,6 +91,13 @@ SINGLE_PASS_CHAR_LIMIT = 300_000
 # Cuánto espera el acta a que la IA deduzca los nombres de quienes no lo
 # tienen (services/diarization.name_speakers). Lo normal son 2 a 4 s.
 NAMES_WAIT_SECONDS = 8
+
+# Lo que hace la IA y se puede hacer más tarde sobre el transcript guardado.
+ANALYSIS_PARTS = ("insights", "minutes", "summary")
+PENDING_BODY = (
+    "El servicio de IA no está disponible en este momento. La transcripción está guardada: "
+    "Echo hace lo que falta solo y te avisa cuando esté."
+)
 
 
 async def _merge_state(meeting_id: uuid.UUID, patch: dict) -> None:
@@ -166,12 +174,20 @@ async def _run(meeting_id: uuid.UUID) -> None:
 
     # 1. Quién habló: con el audio completo si se puede; si no, lo de siempre.
     await _set_stage(meeting_id, "speakers", 5)
+    parts, has_people = await _what_is_left(meeting_id)
+    # Lo que falle por crédito, para hacerlo cuando vuelva (services/catch_up.py).
+    no_credit: set[str] = set()
     diarized = False
-    try:
-        diarized = await diarize_meeting(meeting_id)
-    except Exception as exc:  # noqa: BLE001 - sin separación la reunión sigue igual
-        log.warning("separación de hablantes falló meeting=%s: %s", meeting_id, exc)
-        skipped.append("speakers:separacion_fallida")
+    if parts is None:
+        try:
+            diarized = await diarize_meeting(meeting_id)
+        except Exception as exc:  # noqa: BLE001 - sin separación la reunión sigue igual
+            log.warning("separación de hablantes falló meeting=%s: %s", meeting_id, exc)
+            skipped.append("speakers:separacion_fallida")
+        parts = set(ANALYSIS_PARTS)
+    # Con las personas ya separadas en otra vuelta no se consolida: las
+    # etiquetas del en vivo las pisarían.
+    diarized = diarized or has_people
     if not diarized:
         await consolidate_speakers(meeting_id)
     mark("transcripcion")
@@ -184,7 +200,7 @@ async def _run(meeting_id: uuid.UUID) -> None:
         created_by = meeting.created_by
         internal = meeting.kind == "interna"
         # Las internas solo arman acta si se pidió al crearlas (meta.minutes).
-        wants_minutes = not internal or bool((meeting.meta or {}).get("minutes"))
+        wants_minutes = "minutes" in parts and (not internal or bool((meeting.meta or {}).get("minutes")))
         # Resumen, tareas y acta van en el idioma de actas de la sede, aunque
         # se haya hablado en otro (reuniones en inglés, un traductor).
         from .ai_settings import get_org_ai_settings
@@ -262,7 +278,8 @@ async def _run(meeting_id: uuid.UUID) -> None:
         await _set_stage(meeting_id, "minutes", 20)
 
         async def _minutes() -> None:
-            await generate_minutes(meeting_id, provider)
+            if isinstance(await generate_minutes(meeting_id, provider), LLMCreditError):
+                no_credit.add("minutes")
             mark("acta")
 
         minutes_task = asyncio.create_task(_minutes())
@@ -289,13 +306,15 @@ async def _run(meeting_id: uuid.UUID) -> None:
     # extracción para "no contradecirla", y en la reunión de dos horas del
     # 27/10 el resumen ejecutivo salió a los 4 minutos.
     summary_task: asyncio.Task | None = None
-    if provider:
+    if provider and "summary" in parts:
 
         async def _summaries() -> None:
             try:
                 await _generate_summaries(provider, meeting_id, org_id, language, lines)
             except Exception as exc:  # noqa: BLE001 - sin resumen, el acta y las tareas siguen
                 log.warning("resumen fallo: %s", exc)
+                if isinstance(exc, LLMCreditError):
+                    no_credit.add("summary")
                 skipped.append(f"summary:{exc}")
             mark("resumen")
 
@@ -303,7 +322,7 @@ async def _run(meeting_id: uuid.UUID) -> None:
 
     # Extracción estructurada final (+ resolución de fechas al persistir)
     insights: dict = {}
-    if provider:
+    if provider and "insights" in parts:
         try:
             insights = await _extract_final(provider, lines, bookmarks_text, language)
             # Solo tareas con la frase que las respalda (transcript_util.is_grounded).
@@ -311,9 +330,11 @@ async def _run(meeting_id: uuid.UUID) -> None:
             await _persist_insights(meeting_id, insights, reference_date)
         except LLMError as exc:
             log.warning("extraccion final fallo: %s", exc)
+            if isinstance(exc, LLMCreditError):
+                no_credit.add("insights")
             skipped.append(f"insights:{exc}")
         mark("tareas")
-    else:
+    elif not provider:
         skipped.append("insights:llm_no_configurado")
 
     if summary_task is not None:
@@ -342,20 +363,41 @@ async def _run(meeting_id: uuid.UUID) -> None:
 
     mark("total")
     log.info("pipeline %s: %s", meeting_id, timings)
-    await _finish(meeting_id, skipped, timings)
+    await _finish(meeting_id, skipped, timings, no_credit)
 
     # 8. Memoria organizacional (+ sugerencia de reuniones relacionadas). Las
     #    internas no: la memoria la ve toda la sede y la reunión es de un grupo.
     #    Va después de avisar que está lista: nadie la espera, y tenía la
     #    reunión "procesando" medio minuto más con el acta ya hecha (27/10).
-    if provider and not internal:
+    #    Sin la extracción no hay qué recordar: espera a que se haga.
+    if provider and not internal and "insights" in parts - no_credit:
         try:
             await update_memory_from_meeting(meeting_id, insights, embeddings_config)
         except Exception as exc:  # noqa: BLE001 - la reunión ya está lista
             log.warning("memoria fallo: %s", exc)
 
 
-async def _finish(meeting_id: uuid.UUID, skipped: list[str], timings: dict | None = None) -> None:
+async def _what_is_left(meeting_id: uuid.UUID) -> tuple[set[str] | None, bool]:
+    """Qué parte del análisis hay que hacer (None = es la primera vez: todo) y
+    si las personas ya están separadas."""
+    async with SessionLocal() as db:
+        meeting = await db.get(Meeting, meeting_id)
+        meta = (meeting.meta or {}) if meeting else {}
+        pending = meta.get("analysis_pending")
+        if not pending:
+            return None, meta.get("people_status") == "done"
+        parts = set(pending.get("parts") or ANALYSIS_PARTS)
+        version = (
+            await db.execute(select(Minutes.current_version).where(Minutes.meeting_id == meeting_id))
+        ).scalar_one_or_none()
+        if version:
+            parts.discard("minutes")  # la pidieron a mano mientras tanto: no se pisa
+        return parts, meta.get("people_status") == "done"
+
+
+async def _finish(
+    meeting_id: uuid.UUID, skipped: list[str], timings: dict | None = None, no_credit: set[str] | None = None
+) -> None:
     async with SessionLocal() as db:
         meeting = await db.get(Meeting, meeting_id)
         if not meeting:
@@ -368,9 +410,28 @@ async def _finish(meeting_id: uuid.UUID, skipped: list[str], timings: dict | Non
             "finished_at": datetime.now(UTC).isoformat(),
             **({"timings": timings} if timings else {}),
         }
+        meta = dict(meeting.meta or {})
+        already_pending = meta.pop("analysis_pending", None)
+        if no_credit:
+            meta["analysis_pending"] = {"parts": sorted(no_credit)}
+            if not already_pending and meeting.created_by is not None:
+                db.add(
+                    Notification(
+                        user_id=meeting.created_by,
+                        organization_id=meeting.organization_id,
+                        kind="transcript_status",
+                        title=f"El análisis de «{meeting.title}» se demora"[:300],
+                        body=PENDING_BODY,
+                        link=f"/meetings/{meeting.id}",
+                    )
+                )
+        meeting.meta = meta
+        # Sin texto todavía, pero con el audio guardado para reintentar: el
+        # aviso de "lista" sale cuando el análisis se haga de verdad.
+        waiting = "sin_transcript" in skipped and "pending" in (meta.get("people_status"), meta.get("text_status"))
         # Avisar que está lista solo a quienes la pueden ver: el aviso lleva el
         # título, y el título ya dice de qué familia o tema fue.
-        for user_id in await users_who_can_see(db, meeting):
+        for user_id in [] if no_credit or waiting else await users_who_can_see(db, meeting):
             db.add(
                 Notification(
                     user_id=user_id,

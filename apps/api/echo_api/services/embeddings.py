@@ -14,12 +14,17 @@ import httpx
 
 from ..models import EMBEDDING_DIM
 from .ai_settings import EmbeddingsConfig
+from .stt.base import is_quota_exhausted, post_with_rate_limit
 
 log = logging.getLogger("echo.embeddings")
 
 
 class EmbeddingsError(Exception):
     pass
+
+
+class EmbeddingsCreditError(EmbeddingsError):
+    """Sin crédito o sin cupo: el índice se completa más tarde (services/catch_up.py)."""
 
 
 def _normalize(vector: list[float]) -> list[float]:
@@ -59,7 +64,10 @@ async def embed_texts(
 
 async def _openai_embed(config: EmbeddingsConfig, texts: list[str]) -> list[list[float]]:
     async with httpx.AsyncClient(timeout=60) as client:
-        response = await client.post(
+        # Sin reintentos: quien busca está esperando, y sin este vector la
+        # búsqueda igual sale por palabras.
+        response = await post_with_rate_limit(
+            client,
             (config.base_url or "https://api.openai.com/v1").rstrip("/") + "/embeddings",
             headers={"Authorization": f"Bearer {config.api_key}"},
             json={
@@ -69,7 +77,10 @@ async def _openai_embed(config: EmbeddingsConfig, texts: list[str]) -> list[list
                 # un cuarto de los datos.
                 "dimensions": EMBEDDING_DIM,
             },
+            retries=0,
         )
+    if is_quota_exhausted(response):
+        raise EmbeddingsCreditError(f"Embeddings {response.status_code}: sin crédito o sin cupo")
     if response.status_code >= 400:
         raise EmbeddingsError(f"Embeddings {response.status_code}: {response.text[:200]}")
     data = response.json()
