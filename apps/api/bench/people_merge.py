@@ -42,6 +42,26 @@ def groq_words(payload: dict, offset_ms: int = 0) -> list[SttWord]:
     return words
 
 
+def openrouter_words(payload: dict) -> list[SttWord]:
+    """Palabras con persona de OpenRouter; si solo la frase la trae, la toma de ahí."""
+    def who(item: dict) -> str | None:
+        value = item.get("speaker_label")
+        value = item.get("speaker") if value is None else value
+        return None if value is None else str(value)
+
+    turns = [
+        Span(who(segment), int(float(segment["start"]) * 1000), int(float(segment["end"]) * 1000))
+        for segment in payload.get("segments") or []
+        if who(segment) is not None
+    ]
+    words = [
+        SttWord(word["word"].strip(), int(float(word["start"]) * 1000), int(float(word["end"]) * 1000), who(word))
+        for word in payload.get("words") or []
+        if (word.get("word") or "").strip() and word.get("type") != "audio_event"
+    ]
+    return words if any(word.speaker for word in words) else assign_people(words, turns)
+
+
 def assign_people(words: list[SttWord], spans: list[Span]) -> list[SttWord]:
     """A cada palabra, la persona que más se superpone con ella; si no hay
     ninguna, la más cercana en el tiempo."""
