@@ -4,8 +4,11 @@
         [--vocab "Northfield,Bauti"] [--reference referencia.txt] [--only assemblyai]
         [--spans local=spans.json]
 
-Keys por variable de entorno: ASSEMBLYAI_API_KEY, DEEPINFRA_API_KEY, GROQ_API_KEY
-y ELEVENLABS_API_KEY (la de PRUEBA). Un método sin su key se saltea y se avisa.
+Keys por variable de entorno: ASSEMBLYAI_API_KEY, DEEPINFRA_API_KEY, GROQ_API_KEY,
+ELEVENLABS_API_KEY (la de PRUEBA) y OPENROUTER_API_KEY, que con una sola cuenta
+cubre los modelos de OPENROUTER_MODELS. Un método sin su key se saltea y se avisa.
+OpenRouter corta a los 60 s y varios motores separan voces solo en audios cortos:
+pasarle tramos de hasta 10 minutos, como hace Echo.
 `--spans nombre=archivo` suma un separador que corrió aparte (uno local):
 [{"speaker": "a", "start": 0.0, "end": 1.2}, ...] en segundos, con el texto de Groq.
 
@@ -16,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import json
 import os
 import subprocess
@@ -31,7 +35,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 import metrics  # noqa: E402
-from people_merge import Span, assign_people, groq_words  # noqa: E402
+from people_merge import Span, assign_people, groq_words, openrouter_words  # noqa: E402
 
 from echo_api.services.stt.base import SttWord  # noqa: E402
 from echo_api.services.stt.elevenlabs import ElevenLabsProvider, group_words, parse  # noqa: E402
@@ -40,7 +44,15 @@ GROQ = "https://api.groq.com/openai/v1/audio/transcriptions"
 NEMOTRON = "https://api.deepinfra.com/v1/inference/nvidia/Nemotron-3-Diarization"
 ASSEMBLY = "https://api.assemblyai.com/v2"
 SCRIBE = "https://api.elevenlabs.io/v1/speech-to-text"
+OPENROUTER = "https://openrouter.ai/api/v1/audio/transcriptions"
 PART_SECONDS = 600  # Groq: hasta 25 MB por pedido
+
+# Los que dicen quién habló y tienen un servidor que no guarda el audio (31/12/2026).
+OPENROUTER_MODELS = {
+    "microsoft": "microsoft/mai-transcribe-2.5",
+    "nvidia": "nvidia/nemotron-3.5-transcribe",
+    "scribe-openrouter": "elevenlabs/scribe-v3",
+}
 
 # US$ por hora de audio, precios de lista del 24/12/2026.
 COST = {"scribe": 0.20, "assemblyai": 0.23, "groq": 0.04, "nemotron": 0.036}
@@ -152,13 +164,39 @@ async def scribe(client: httpx.AsyncClient, audio: Audio, vocabulary: list[str])
     return parse(body).words, body
 
 
+async def openrouter(
+    client: httpx.AsyncClient, audio: Audio, vocabulary: list[str], model: str
+) -> tuple[list[SttWord], dict]:
+    if audio.seconds > PART_SECONDS:
+        raise RuntimeError("OpenRouter: pasar un tramo de hasta 10 minutos")
+    request: dict = {
+        "model": model, "language": "es", "response_format": "verbose_json", "diarize": True,
+        "timestamp_granularities": ["word", "segment"],
+        "input_audio": {"data": base64.b64encode(audio.mp3).decode(), "format": "mp3"},
+        # Solo servidores que no guardan el audio ni entrenan con él.
+        "provider": {"zdr": True, "data_collection": "deny"},
+    }
+    if vocabulary:
+        request["keyterms"] = vocabulary
+    response = await client.post(
+        OPENROUTER, headers={"Authorization": f"Bearer {os.environ['OPENROUTER_API_KEY']}"}, json=request,
+    )
+    if response.status_code >= 400:
+        raise RuntimeError(f"{response.status_code}: {response.text[:300]}")
+    body = response.json()
+    words = openrouter_words(body)
+    if not any(word.speaker for word in words):
+        raise RuntimeError("no devolvió personas")
+    return words, body
+
+
 async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--audio", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--vocab", default="")
     parser.add_argument("--reference")
-    parser.add_argument("--only", help="scribe, assemblyai, groq+nemotron, separados por coma")
+    parser.add_argument("--only", help="scribe, assemblyai, groq+nemotron, microsoft, nvidia, scribe-openrouter; separados por coma")
     parser.add_argument("--spans", action="append", default=[], metavar="NOMBRE=ARCHIVO")
     args = parser.parse_args()
 
@@ -183,13 +221,15 @@ async def main() -> None:
             return value, time.monotonic() - began
 
         jobs = {}
-        wanted = set(args.only.split(",")) if args.only else {"scribe", "assemblyai", "groq+nemotron"}
+        wanted = set(args.only.split(",")) if args.only else {"scribe", "assemblyai", "groq+nemotron", *OPENROUTER_MODELS}
         plan = {
             "scribe": ("ELEVENLABS_API_KEY", lambda: scribe(client, audio, vocabulary), "scribe"),
             "assemblyai": ("ASSEMBLYAI_API_KEY", lambda: assemblyai(client, audio, vocabulary), "assemblyai"),
             "nemotron": ("DEEPINFRA_API_KEY", lambda: nemotron(client, audio), "groq+nemotron"),
             "groq": ("GROQ_API_KEY", lambda: groq(client, audio, vocabulary), "groq+nemotron"),
         }
+        for name, model in OPENROUTER_MODELS.items():
+            plan[name] = ("OPENROUTER_API_KEY", lambda model=model: openrouter(client, audio, vocabulary, model), name)
         for name, (key, make, method) in plan.items():
             if method not in wanted and not (name == "groq" and args.spans):
                 continue
@@ -204,6 +244,10 @@ async def main() -> None:
         if done.get(name):
             words, took = done[name]
             results[name] = (words, took, (COST[name] + extra) * hours)
+    for name in OPENROUTER_MODELS:
+        if done.get(name):
+            words, took = done[name]
+            results[name] = (words, took, float((raw[name].get("usage") or {}).get("cost") or 0))
     text = done.get("groq")
     if text and done.get("nemotron"):
         spans, took = done["nemotron"]
